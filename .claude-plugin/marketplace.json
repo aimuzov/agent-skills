@@ -1,0 +1,17 @@
+{
+  "name": "aimuzov-skills",
+  "owner": {
+    "name": "aimuzov"
+  },
+  "plugins": [
+    {
+      "name": "core",
+      "source": "./plugins/core"
+    },
+    {
+      "name": "server",
+      "source": "./plugins/server"
+    }
+  ],
+  "description": "Selected ECC development skills for Codex and Claude Code."
+}

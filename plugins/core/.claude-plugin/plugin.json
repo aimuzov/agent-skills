@@ -1,0 +1,9 @@
+{
+  "name": "core",
+  "version": "1.0.0",
+  "description": "Development skills: search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing.",
+  "license": "MIT",
+  "author": {
+    "name": "aimuzov"
+  }
+}
