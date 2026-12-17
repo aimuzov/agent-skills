@@ -1,7 +1,7 @@
 {
   "name": "core",
-  "version": "1.0.0",
-  "description": "Development skills: search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing.",
+  "version": "1.1.0",
+  "description": "Core includes search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing and commit-conventions.",
   "license": "MIT",
   "author": {
     "name": "aimuzov"

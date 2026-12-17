@@ -1,10 +1,10 @@
 # agent-skills
 
-Install selected [ECC](https://github.com/affaan-m/ECC) workflows as text-only skills in Codex and Claude Code. The Mac profile uses core. The ai profile adds server. Claude Code reserves `agent-skills` for Anthropic, so its marketplace ID is `aimuzov-skills`. Codex uses `agent-skills`.
+Install selected [ECC](https://github.com/affaan-m/ECC) workflows and local commit conventions as text-only skills in Codex and Claude Code. The Mac profile uses core. The ai profile adds server. Claude Code reserves `agent-skills` for Anthropic, so its marketplace ID is `aimuzov-skills`. Codex uses `agent-skills`.
 
 | Plugin | Skills |
 | --- | --- |
-| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing |
+| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, commit-conventions |
 | server | python-testing, database-migrations, docker-patterns, api-design |
 
 ## Install after merge
@@ -17,7 +17,7 @@ codex plugin list
 claude plugin list
 ```
 
-Record existing entries and scopes before changing anything. If `ecc@ecc` is enabled in Codex, edit its existing table in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Preserve other keys.
+Record existing entries and scopes before changing anything. If the Codex settings enable `ecc@ecc`, edit its existing table in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Preserve other keys.
 
 ```toml
 [plugins."ecc@ecc"]
@@ -44,7 +44,16 @@ codex plugin add server@agent-skills
 claude plugin install server@aimuzov-skills
 ```
 
-Restart both clients. Check `codex plugin list` and the skills picker for `core:search-first`. Run `claude plugin details core@aimuzov-skills` and check for six skills. On ai also check `server:api-design` and `claude plugin details server@aimuzov-skills` (four skills). On Mac the server catalog entry should remain uninstalled.
+1. Restart both clients.
+2. Run `codex plugin list`.
+3. Check the skills picker for `core:search-first`.
+4. Run `claude plugin details core@aimuzov-skills`.
+5. Check that the list contains seven skills.
+
+On ai, also check for `server:api-design`.
+Run `claude plugin details server@aimuzov-skills`.
+Check that the list contains four skills.
+On Mac, do not install the server plugin.
 
 ### Expected user settings
 
@@ -87,9 +96,12 @@ Claude Code uses `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings
 
 Only Markdown skills ship alongside the manifests. There are no bundled hooks, agents, MCP servers, startup scripts or package installers. Treat examples as guidance and review commands before running them.
 
-- **tdd-workflow** references an absent ECC detector. Skip the detector. Manually check `CLAUDE_PACKAGE_MANAGER`, project `.claude/package-manager.json`, `package.json` → `packageManager`, the lockfile, then `~/.claude/package-manager.json`, in that order. Match package-lock.json to npm, pnpm-lock.yaml to pnpm, yarn.lock to Yarn and bun.lock or bun.lockb to Bun. Confirm conflicting signals with the project owner. Default to npm if unspecified. Check `scripts.test` and the project's runner separately.
+- **tdd-workflow** references an absent ECC detector. Skip the detector. Manually check `CLAUDE_PACKAGE_MANAGER`, project `.claude/package-manager.json`, `package.json` → `packageManager`, the lockfile, then `~/.claude/package-manager.json`, in that order. Match package-lock.json to npm, pnpm-lock.yaml to pnpm, yarn.lock to Yarn and bun.lock or bun.lockb to Bun. Confirm conflicting signals with the project owner. Default to npm if unspecified.
+
+  Check `scripts.test` and the project's runner separately.
 - **search-first** can use registry, GitHub or documentation access. Research agents and MCP tools are optional external capabilities. Search manually if unavailable.
 - **verification-loop**, **e2e-testing** and **frontend-a11y** rely on the project's build, lint, test and coverage tools where applicable. Playwright needs browsers and a running application. Accessibility examples target React and Next.js.
+- **commit-conventions** is local reference material for commits, PRs, merges and documentation. It needs no tools. A repository can have its own commit-msg hook or commitlint configuration. These checks take priority. If the repository includes commitlint, use that version for manual checks.
 - **golang-testing** needs Go for execution. **python-testing** uses pytest and optional coverage tooling. **database-migrations** needs the chosen database and migration tool. **docker-patterns** assumes Docker and Compose for live examples. **api-design** is reference material.
 
 ## Refresh or roll back
@@ -111,7 +123,15 @@ Restore the previous Codex `enabled` value for `ecc@ecc` and run `claude plugin 
 
 ## Provenance and selective updates
 
-The [MIT license](LICENSE) and all ten skill files are byte-for-byte copies from [affaan-m/ECC at 4adeee6732a12d1540f49a4d50a38ce8c97f9a53](https://github.com/affaan-m/ECC/tree/4adeee6732a12d1540f49a4d50a38ce8c97f9a53). Each local `plugins/<plugin>/skills/<name>/SKILL.md` comes from `skills/<name>/SKILL.md`. [SHA256SUMS](SHA256SUMS) records the exact files. Run `shasum -a 256 -c SHA256SUMS` from the repository root.
+We maintain [commit-conventions](plugins/core/skills/commit-conventions/SKILL.md) here.
+We adapted it from `home/dot_agents/skills/commit-conventions/SKILL.md` in aimuzov/dotfiles-server for use across repositories.
+Exclude it from the ECC checksums.
+If you change this skill, increase the version in both core manifests.
+
+The [MIT license](LICENSE) and the ten skills in [SHA256SUMS](SHA256SUMS) are byte-for-byte copies from [affaan-m/ECC at 4adeee6732a12d1540f49a4d50a38ce8c97f9a53](https://github.com/affaan-m/ECC/tree/4adeee6732a12d1540f49a4d50a38ce8c97f9a53).
+Each listed `plugins/<plugin>/skills/<name>/SKILL.md` comes from `skills/<name>/SKILL.md`.
+[SHA256SUMS](SHA256SUMS) records the exact files.
+From the repository root, run `shasum -a 256 -c SHA256SUMS`.
 
 To compare a candidate commit, replace the SHA below with its full hash. This manual Bash check downloads only the license and selected skills into a temporary directory. Review every diff as untrusted text.
 
@@ -127,4 +147,13 @@ while read -r hash file; do
 done < SHA256SUMS
 ```
 
-For an approved update, copy the reviewed files from the same commit, update the source link and SHA, bump both manifests of each affected plugin and regenerate checksums with `shasum -a 256 LICENSE plugins/*/skills/*/SKILL.md > SHA256SUMS`. Verify the list still contains exactly eleven files. Revalidate both catalogs and test fresh Git installs before merging.
+After approval, follow these steps.
+
+1. Copy the reviewed files from the same commit.
+2. Update the source link and SHA.
+3. Increase the version in both manifests of each affected plugin.
+4. Regenerate the checksums with `cut -c 67- SHA256SUMS | xargs shasum -a 256 > SHA256SUMS.new`.
+5. Verify that the new list contains eleven files.
+6. Replace `SHA256SUMS` with `SHA256SUMS.new`.
+7. Validate both catalogs.
+8. Before the merge, test fresh Git installs.
