@@ -1,10 +1,10 @@
 # agent-skills
 
-Install selected [ECC](https://github.com/affaan-m/ECC) workflows and local commit conventions as text-only skills in Codex and Claude Code. The Mac profile uses core. The ai profile adds server. Claude Code reserves `agent-skills` for Anthropic, so its marketplace ID is `aimuzov-skills`. Codex uses `agent-skills`.
+Install selected [ECC](https://github.com/affaan-m/ECC) workflows and local skills in Codex and Claude Code. The Mac profile uses core. The ai profile adds server. Claude Code reserves `agent-skills` for Anthropic, so its marketplace ID is `aimuzov-skills`. Codex uses `agent-skills`.
 
 | Plugin | Skills |
 | --- | --- |
-| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, commit-conventions |
+| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, commit-conventions, asd-ste100 |
 | server | python-testing, database-migrations, docker-patterns, api-design |
 
 ## Install after merge
@@ -48,7 +48,7 @@ claude plugin install server@aimuzov-skills
 2. Run `codex plugin list`.
 3. Check the skills picker for `core:search-first`.
 4. Run `claude plugin details core@aimuzov-skills`.
-5. Check that the list contains seven skills.
+5. Check that the list contains eight skills.
 
 On ai, also check for `server:api-design`.
 Run `claude plugin details server@aimuzov-skills`.
@@ -94,7 +94,7 @@ Claude Code uses `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings
 
 ## Dependencies and limitations
 
-Only Markdown skills ship alongside the manifests. There are no bundled hooks, agents, MCP servers, startup scripts or package installers. Treat examples as guidance and review commands before running them.
+The plugins contain Markdown skills and the Go source for `ste-lint`. There are no bundled hooks, agents, MCP servers, startup scripts or package installers. Use the examples as guidance. Before you run a command, review it.
 
 - **tdd-workflow** references an absent ECC detector. Skip the detector. Manually check `CLAUDE_PACKAGE_MANAGER`, project `.claude/package-manager.json`, `package.json` → `packageManager`, the lockfile, then `~/.claude/package-manager.json`, in that order. Match package-lock.json to npm, pnpm-lock.yaml to pnpm, yarn.lock to Yarn and bun.lock or bun.lockb to Bun. Confirm conflicting signals with the project owner. Default to npm if unspecified.
 
@@ -102,6 +102,7 @@ Only Markdown skills ship alongside the manifests. There are no bundled hooks, a
 - **search-first** can use registry, GitHub or documentation access. Research agents and MCP tools are optional external capabilities. Search manually if unavailable.
 - **verification-loop**, **e2e-testing** and **frontend-a11y** rely on the project's build, lint, test and coverage tools where applicable. Playwright needs browsers and a running application. Accessibility examples target React and Next.js.
 - **commit-conventions** is local reference material for commits, PRs, merges and documentation. It needs no tools. A repository can have its own commit-msg hook or commitlint configuration. These checks take priority. If the repository includes commitlint, use that version for manual checks.
+- **asd-ste100** gives rules for English and Russian text. Its optional checker needs Go 1.26 or later to build. It checks English only.
 - **golang-testing** needs Go for execution. **python-testing** uses pytest and optional coverage tooling. **database-migrations** needs the chosen database and migration tool. **docker-patterns** assumes Docker and Compose for live examples. **api-design** is reference material.
 
 ## Refresh or roll back
@@ -125,8 +126,9 @@ Restore the previous Codex `enabled` value for `ecc@ecc` and run `claude plugin 
 
 We maintain [commit-conventions](plugins/core/skills/commit-conventions/SKILL.md) here.
 We adapted it from `home/dot_agents/skills/commit-conventions/SKILL.md` in aimuzov/dotfiles-server for use across repositories.
-Exclude it from the ECC checksums.
-If you change this skill, increase the version in both core manifests.
+We also maintain [asd-ste100](plugins/core/skills/asd-ste100/SKILL.md) here.
+Exclude both local skills from the ECC checksums.
+If you change either skill, increase the version in both core manifests.
 
 The [MIT license](LICENSE) and the ten skills in [SHA256SUMS](SHA256SUMS) are byte-for-byte copies from [affaan-m/ECC at 4adeee6732a12d1540f49a4d50a38ce8c97f9a53](https://github.com/affaan-m/ECC/tree/4adeee6732a12d1540f49a4d50a38ce8c97f9a53).
 Each listed `plugins/<plugin>/skills/<name>/SKILL.md` comes from `skills/<name>/SKILL.md`.

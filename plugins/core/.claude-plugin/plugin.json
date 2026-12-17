@@ -1,7 +1,7 @@
 {
   "name": "core",
-  "version": "1.1.0",
-  "description": "Core includes search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing and commit-conventions.",
+  "version": "1.2.0",
+  "description": "Core includes search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, commit-conventions and asd-ste100.",
   "license": "MIT",
   "author": {
     "name": "aimuzov"

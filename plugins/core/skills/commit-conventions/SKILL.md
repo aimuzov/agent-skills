@@ -9,6 +9,7 @@ metadata:
 # Commit, PR and documentation conventions
 
 These rules apply to all repositories of the owner, on all computers.
+For writing rules, see [core:asd-ste100](../asd-ste100/SKILL.md).
 
 Before you write a commit message, check the repository for these items.
 
