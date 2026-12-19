@@ -43,9 +43,10 @@ if [ -f "$T/hook-\$sub" ]; then h="$T/hook-\$sub.run"; mv "$T/hook-\$sub" "\$h";
 exec $REALGIT "\$@"
 W
 # The gh stub prints the line in $T/gh-pr. Without the file, it fails.
+# For the PR state, it prints $T/gh-state or MERGED. The state FAIL makes it fail.
 cat > "$T/wrap/gh" <<W
 #!/bin/sh
-case "\$*" in *'--jq .state'*) cat "$T/gh-state" 2>/dev/null || echo MERGED; exit 0 ;; esac
+case "\$*" in *'--jq .state'*) s=\$(cat "$T/gh-state" 2>/dev/null || echo MERGED); [ "\$s" != FAIL ] || exit 1; echo "\$s"; exit 0 ;; esac
 [ -f "$T/gh-pr" ] && cat "$T/gh-pr"
 W
 # The fake SSH command runs the Git command on <root>/<path>. The file $T/ghroot holds the root.
@@ -161,7 +162,13 @@ fixture; base=$(git rev-parse HEAD); git switch -q -c feat/sparse; mkdir app oth
 git sparse-checkout set other
 expect fail "sparse checkout" 'is partial' check "$base"
 fixture; base=$(git rev-parse HEAD); git switch -q -c feat/showsig; c "feat: one"; git config log.showSignature true
-expect ok "log.showSignature in the user settings" 'Push this SHA' check "$base"
+expect ok "log.showSignature in the user settings" 'Push it with' check "$base"
+fixture; base=$(git rev-parse HEAD); git switch -q -c feat/same; c "feat: one"
+CONTRIBUTING_CHECK=$(once "cd '$F/a' && git switch -q -c feat/other") expect fail "a switch to another branch with the same SHA during the checks" 'the branch changed from feat/same to feat/other' check "$base"
+fixture; base=$(git rev-parse HEAD); git switch -q -c feat/w; c "feat: one"; W=$(git rev-parse HEAD); cu "feat: unsigned"; git tag "$W" HEAD; git reset -q --hard HEAD~1
+expect ok "check prints the push command for the checked commit" "git push origin $W^{commit}:refs/heads/feat/w" check "$base"
+sh -c "$(sed -n 's/.*Push it with: //p' "$T/last") -q" 2>/dev/null
+check "the printed command pushes the checked commit despite a tag with its name" test "$(rsha feat/w)" = "$W"
 
 echo "== verify"
 prfix; git config log.showSignature true; git config color.ui always
@@ -181,6 +188,16 @@ expect ok "ssh:// fetch URL and https:// push URL" '' verify 1 "$HEADSHA"
 prfix; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/feat/pr:refs/heads/save
 expect ok "a fetch refspec to the branch save" '' verify 1 "$HEADSHA"
 check "save keeps its SHA after verify" test "$(git rev-parse save)" = "$S"
+prfix; git branch save main; S=$(git rev-parse save); git symbolic-ref refs/remotes/origin/feat/pr refs/heads/save
+expect fail "origin/feat/pr is a symbolic ref to the branch save" 'refs/remotes/origin/feat/pr is a symbolic ref' verify 1 "$HEADSHA"
+check "save keeps its SHA after the symbolic ref" test "$(git rev-parse save)" = "$S"
+SET='a Git setting changes a URL of origin'
+prfix; git config "remote.$GH.fetch" +refs/heads/feat/pr:refs/heads/save
+expect fail "a remote section with the URL of origin as its name" "$SET" verify 1 "$HEADSHA"
+prfix; git remote set-url origin gh:test/repo; git config url.git@github.com:test/repo.git.insteadOf gh:test/repo
+expect ok "an insteadOf rewrite that Git does not apply again" '' verify 1 "$HEADSHA"
+git config url.git@github.com:test/second.git.insteadOf git@github.com:test/repo
+expect fail "a second insteadOf rewrite of the checked URL" "$SET" verify 1 "$HEADSHA"
 prfix; expect ok "signed head" '' verify 1 "$HEADSHA"
 prfix; other_push other
 expect fail "other clone pushed to the PR" "origin/feat/pr is" verify 1 "$HEADSHA"
@@ -299,6 +316,17 @@ prfix; git config push.gpgSign true; git -C "$F/remote.git" config receive.certN
 printf '#!/bin/sh\necho "${GIT_PUSH_CERT:-none}" > "%s/cert"\n' "$F" > "$F/remote.git/hooks/pre-receive"; chmod +x "$F/remote.git/hooks/pre-receive"; mainwt
 expect ok "push.gpgSign and a server that accepts push certificates" 'PR 1 is merged' merge 1 "$HEADSHA"
 check "the push has no push certificate" grep -qx none "$F/cert"
+prfix; git init -q --bare "$F/gh/test/second.git"; git remote set-url --push origin "$GH"
+git config url.git@github.com:test/second.git.pushInsteadOf "$GH"; mainwt
+expect fail "pushInsteadOf rewrites the checked push URL: merge stops" "$SET" merge 1 "$HEADSHA"
+check "the second repository has no main" test -z "$(git -C "$F/gh/test/second.git" rev-parse --verify --quiet refs/heads/main)"
+check "origin main unchanged (pushInsteadOf)" test "$(rsha main)" != "$HEADSHA"
+prfix; git init -q --bare "$F/gh/test/second.git"; mainwt
+CONTRIBUTING_CHECK='echo push-url=git@github.com:test/second.git' expect ok "the project check prints a push-url line" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "origin main is head (push-url line)" test "$(rsha main)" = "$HEADSHA"
+check "the second repository has no main (push-url line)" test -z "$(git -C "$F/gh/test/second.git" rev-parse --verify --quiet refs/heads/main)"
+prfix; mainwt; echo FAIL > "$T/gh-state"
+expect fail "gh cannot read the PR state after the push: report" 'gh cannot read the state of PR 1' merge 1 "$HEADSHA"
 
 echo "passed=$pass failed=$failn"
 [ "$failn" -eq 0 ]

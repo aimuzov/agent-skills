@@ -130,17 +130,20 @@ check_commits() (
     rmdir "$tmp"
 )
 
-# Check the commits of base..HEAD before a push. Print the checked SHA.
+# Check the commits of base..HEAD before a push. Print the push command for the checked SHA.
 cmd_check() (
     check_graph || exit 1
+    branch=$(current_branch) || exit 1
     base=$(git rev-parse --verify --quiet "$1^{commit}") || die "$1 is not a commit"
     tip=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
     commits=$(commit_list "$base" "$tip") || exit 1
     check_signatures "$commits" || exit 1
     check_commits "$commits" || exit 1
+    now_branch=$(current_branch) || exit 1
+    [ "$now_branch" = "$branch" ] || die "the branch changed from $branch to $now_branch during the checks"
     now=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
     [ "$now" = "$tip" ] || die "HEAD moved from $tip to $now during the checks"
-    echo "checked $tip. Push this SHA."
+    echo "checked $tip on $branch. Push it with: git push origin $tip^{commit}:refs/heads/$branch"
 )
 
 cmd_rename() (
@@ -177,8 +180,19 @@ repo_path() (
     esac
 )
 
+# Print the Git settings that change a URL in a fetch or a push, or nothing.
+# A remote section with the URL as its name also applies to that URL.
+url_settings() (
+    git config --get-regexp '^url\..*\.(push)?insteadof$' | while read -r key prefix; do
+        case $1 in "$prefix"*) echo "$key" ;; esac
+    done
+    git config --name-only --get-regexp '^remote\.' | while read -r key; do
+        case $key in "remote.$1."*) echo "$key" ;; esac
+    done
+)
+
 # Check the PR on GitHub and the URLs of origin. Fetch main and the PR branch.
-# Print "<base> <branch>".
+# Print "<base> <branch> <push-url>".
 remote_check() (
     number=$1 head=$2
     info=$(gh pr view "$number" \
@@ -196,12 +210,18 @@ EOF
     for u in "$fetch_url" "$push_url"; do
         [ "$(printf '%s\n' "$u" | wc -l)" -eq 1 ] || die "origin has more than one URL. Stop. Tell the owner."
         [ "$(repo_path "$u")" = "$repo" ] || die "a URL of origin is not a GitHub URL of $repo. Stop. Tell the owner."
+        [ -z "$(url_settings "$u")" ] ||
+            die "a Git setting changes a URL of origin: url.<base>.insteadOf, url.<base>.pushInsteadOf or remote.<URL>. Stop. Tell the owner."
     done
     [ "$state" = OPEN ] || die "PR $number is $state, not OPEN"
     [ "$base_name" = main ] || die "PR $number has the base $base_name, not main"
     [ "$cross" = false ] || die "PR $number comes from a fork"
     [ "$gh_head" = "$head" ] || die "GitHub shows the head $gh_head, not $head"
     # Fetch from the URL with an empty refmap: only the two refs below change.
+    # A symbolic ref would move its target, for example a local branch.
+    for ref in refs/remotes/origin/main "refs/remotes/origin/$pr"; do
+        if git symbolic-ref --quiet "$ref" >/dev/null 2>&1; then die "$ref is a symbolic ref. Remove it."; fi
+    done
     git fetch --quiet --no-tags --refmap= "$fetch_url" \
         "+refs/heads/main:refs/remotes/origin/main" \
         "+refs/heads/$pr:refs/remotes/origin/$pr" || die "cannot fetch main and $pr from origin"
@@ -211,8 +231,9 @@ EOF
     printf '%s %s %s\n' "$base" "$pr" "$push_url"
 )
 
+# Check a PR before a merge. If a file is given, write the checked push URL to it.
 cmd_verify() (
-    number=$1 head=$2
+    number=$1 head=$2 url_file=${3:-}
     check_graph || exit 1
     first=$(remote_check "$number" "$head") || exit 1
     base=${first%% *}
@@ -229,7 +250,7 @@ cmd_verify() (
     # The project checks can take long. Read GitHub and origin again.
     again=$(remote_check "$number" "$head") || exit 1
     [ "$again" = "$first" ] || die "origin changed during the checks: main and branch were ${first% *}, now ${again% *}"
-    echo "push-url=${first##* }"
+    [ -z "$url_file" ] || printf '%s\n' "${first##* }" > "$url_file" || die "cannot write $url_file"
 )
 
 # Print the SHA of main at the URL, "absent" or "unknown".
@@ -245,13 +266,11 @@ cmd_merge() (
     dir=$(printf '%s\n' "$list" |
         awk '/^worktree / { dir = substr($0, 10) } $0 == "branch refs/heads/main" { print dir }')
     [ -n "$dir" ] || die "main is not in a worktree. Run git worktree add <path> main."
-    out=$(mktemp) || die "cannot make a temporary file"
-    code=0
-    cmd_verify "$number" "$head" >"$out" || code=$?
-    grep -v '^push-url=' "$out"
-    [ "$code" -eq 0 ] || { rm -f "$out"; exit "$code"; }
-    url=$(sed -n 's/^push-url=//p' "$out")
-    rm -f "$out"
+    file=$(mktemp) || die "cannot make a temporary file"
+    cmd_verify "$number" "$head" "$file" || { code=$?; rm -f "$file"; exit "$code"; }
+    url=$(cat "$file")
+    rm -f "$file"
+    [ -n "$url" ] || die "verify gave no push URL"
     main=$(git rev-parse --verify refs/heads/main) || die "cannot read main"
     git merge-base --is-ancestor "$main^{commit}" "$head^{commit}" || die "local main $main is not an ancestor of $head"
     ref=$(git -C "$dir" symbolic-ref --quiet HEAD) || die "the worktree $dir is not on a branch now"
@@ -261,15 +280,16 @@ cmd_merge() (
     [ "$main" = "$head" ] || die "local main is $main, not $head"
     # Push to the checked URL: no remote settings and no tracking refs apply.
     git push --quiet --no-follow-tags --no-signed "$url" "$head^{commit}:refs/heads/main" ||
-        die "the push of $head to main failed. origin main is $(origin_main "$url"). Local main is $head." \
+        die "the push of $head to main failed. origin main is $(origin_main "$url"). The script tried to push $head." \
             "Compare them before you run merge again. Do not reset the changes of other people."
     now=$(origin_main "$url")
     [ "$now" = "$head" ] || die "the push of $head to main passed, but origin main is $now now"
     for _ in 1 2 3; do
-        state=$(gh pr view "$number" --json state --jq .state) || state=unknown
+        state=$(gh pr view "$number" --json state --jq .state) || state=
         [ "$state" != MERGED ] || { echo "origin main is $head. PR $number is merged."; exit 0; }
         sleep 2
     done
+    [ -n "$state" ] || die "origin main is $head, but gh cannot read the state of PR $number. Check the PR."
     die "origin main is $head, but GitHub shows PR $number as $state. Check the PR."
 )
 

@@ -1,6 +1,6 @@
 ---
 name: contributing
-description: Use these rules in all repositories for issues, branches, commits, pull requests, merges and the language of documentation. Use them before you create or edit an issue or name, rename or push a branch. Also use them before you write a commit message or open, edit or merge a pull request. If commitlint, a commit-msg hook or a PR title check rejects a message, use this skill. The rules follow Conventional Commits 1.0.0 and omit AI and bot attribution.
+description: Use these rules in all repositories for issues, branches, commits, pull requests, merges and the language of documentation. Before you change an issue or a branch, read these rules. Before you write a commit message or change or merge a pull request, read these rules. If commitlint, a commit-msg hook or a PR title check rejects a message, use this skill. The rules follow Conventional Commits 1.0.0 and omit AI and bot attribution.
 
 metadata:
   origin: aimuzov
@@ -232,23 +232,31 @@ Use the start SHA of the branch.
 After a rebase on `origin/main`, use the output of `git rev-parse --verify refs/remotes/origin/main`.
 Before you use the base, make sure that `git merge-base --is-ancestor <base> HEAD` returns 0.
 
-- Before you push the branch, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-update-refs <base>`.
-- Before you push the branch, run `sh <skill>/scripts/contributing.sh check <base>`.
-  Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
-  If the project has no checks, set it to `true`.
-  If all checks pass, the script prints the checked SHA.
-  Push only this SHA, for example `git push origin <sha>:refs/heads/<branch>`.
-- Before you push the branch, check the final message of each commit in `<base>..HEAD`.
-  See [Check a message](#check-a-message).
-- Do not push `fixup!` commits.
-- Keep merge commits out of the PR branch.
-- To update the branch, use a rebase.
+Keep merge commits and `fixup!` commits out of the PR branch.
+To update the branch, use a rebase.
+Before each push of the branch, do these steps in this sequence:
 
-The `check` command reads the SHA of `HEAD` once and makes one list of the commits in `<base>..<sha>`.
+1. Run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-update-refs <base>`.
+2. Check the final message of each commit in `<base>..HEAD`.
+   See [Check a message](#check-a-message).
+3. Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
+   If the project has no checks, set it to `true`.
+4. Run `sh <skill>/scripts/contributing.sh check <base>`.
+5. If the script returns 0, run the push command that it prints:
+   `git push origin <sha>^{commit}:refs/heads/<branch>`.
+   This command pushes only the checked commit, also if a tag or a branch has the name of the SHA.
+
+The `check` command records the branch and the SHA of `HEAD` at the start.
+It makes one list of the commits in `<base>..<sha>`.
 It checks the owner signature of each commit in the list.
 Then it runs `CONTRIBUTING_CHECK` for each commit in a full temporary worktree.
+
 If the temporary worktree is partial, for example after a sparse checkout, the script stops.
-If `HEAD` moves during the checks, the script stops.
+After the checks, the script compares the branch and the SHA again. If one of them changed, the script stops.
+
+The script compares only two states.
+It cannot find a switch to another branch and back during the checks.
+Do not use the worktree for other work during the checks.
 
 A rebase, an autosquash or a reword makes new commits.
 Each new commit needs the signature of the owner key.
@@ -350,14 +358,17 @@ The rules of [Prepare a branch](#prepare-a-branch) apply to the new commits.
 After a rebase, the new head needs a new review.
 
 `verify` does not push and does not change local branches.
+It runs the project checks in temporary worktrees.
+
 It fetches from the fetch URL of `origin` with an empty refmap.
 Only `refs/remotes/origin/main` and `refs/remotes/origin/<branch>` change.
+If one of these two refs is a symbolic ref, the script stops before the fetch.
 The fetch refspecs of the remote do not apply.
-It runs the project checks in temporary worktrees.
 It checks these items:
 
 - On GitHub, the PR is in the repository of `origin`, is open, has the base `main` and has the head.
 - `origin` has one fetch URL and one push URL. Both point to the repository of the PR.
+- No Git setting changes these URLs again in the fetch or the push.
 - `main` and the PR branch on `origin`. The PR branch must be at the head.
 - No merge commits in the PR and a valid signature of the owner on each commit.
 - `origin/main` is an ancestor of the head.
@@ -373,7 +384,17 @@ The script accepts only these forms of a URL:
 
 Each form can end with `.git`.
 The script rejects all other URLs, for example a URL with a user name and a password.
-Its messages do not show the URLs.
+
+Git can change a URL in a fetch or a push.
+The script stops if one of these settings applies to a checked URL:
+
+- `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` with a value at the start of the URL
+- a remote section with the URL as its name, for example `remote.<URL>.fetch`
+
+The messages of the script do not show the URLs.
+The `verify` command keeps the push URL in a temporary file for `merge`.
+The output of the project checks does not change this value.
+Error messages of Git can show a URL.
 
 `merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
@@ -391,26 +412,38 @@ The expression `<head>^{commit}` names the commit, so a tag or a branch with the
 The push refspecs of the remote do not apply.
 If any check fails, the command stops before the push.
 
-If the push fails, the command reads `main` on `origin` and stops.
-It shows the SHA of `main` on `origin` and the local SHA.
+After the push, the command reads `main` on `origin`.
+It shows one of these values:
+
+- a SHA: the commit of `main` on `origin`
+- `absent`: `origin` has no `main`
+- `unknown`: the command could not read `main`
+
+If the push fails, the command shows the value of `main` and the head that it tried to push. Then it stops.
 `main` on `origin` can already have the head, for example after an error of the connection.
 Compare both SHAs before you run `merge` again.
 Do not reset the changes of other people.
 
-If the push succeeds, the command reads `main` on `origin`.
-If `main` on `origin` is not the head, the command stops and shows the SHA. It does not read the PR.
+If the push succeeds and `main` on `origin` is not the head, the command shows the value and stops.
+It does not read the PR.
+
 If the push succeeds and `main` on `origin` matches the head, the script reads the PR state.
 It returns 0 only if GitHub shows the PR as merged.
-Otherwise, it shows the state.
+If GitHub shows another state, the command shows that state.
+If `gh` cannot read the state, the command shows this error.
 
-`unknown` means that the command could not read the value.
-Then the command does not know the result of the push.
-Check `main` on `origin` and the PR manually with `git ls-remote origin refs/heads/main` and `gh pr view <pr-number> --json state`.
+If the value of `main` is `unknown`, check `main` manually: `git ls-remote origin refs/heads/main`.
+If the PR state is not `MERGED` or `gh` cannot read it, check the PR separately: `gh pr view <pr-number> --json state`.
 
 The checks and the push are separate steps.
 Another person can push to `origin` between them.
 If the histories diverge, a plain push fails.
-If `main` on `origin` moved to a commit of the PR, or if someone deleted `main`, the push can still pass.
+The push can still pass after one of these changes:
+
+- `main` on `origin` moved to a commit of the PR.
+- Someone deleted `main`.
+- Someone pushed a new head to the PR branch. Then the PR stays open, and the command returns 1 after the push.
+
 The owner can protect `main` on GitHub: forbid force pushes and the deletion of the branch.
 For a server that the owner controls, `receive.denyNonFastForwards` and `receive.denyDeletes` give the same protection.
 
