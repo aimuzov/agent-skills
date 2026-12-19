@@ -182,6 +182,12 @@ envfix() {
 # dirfix: envfix with secrets/.env and secrets/keep. The directory secrets has the mode 0300:
 # the test process can write and search it, but it cannot read the list of files.
 dirfix() { envfix secrets; echo keep > secrets/keep; chmod 0300 secrets; }
+# casefix: envfix with secrets/.env. The branch also tracks secrets/.ENV, and core.ignoreCase is true.
+# On a file system with case, the normal status does not show the local secrets/.env.
+casefix() {
+  envfix secrets; mv secrets/.env "$F/env.local"; echo upper > secrets/.ENV; git add secrets/.ENV; c "feat: upper"
+  mv "$F/env.local" secrets/.env; git config core.ignoreCase true; H=$(git rev-parse HEAD); I=$(git write-tree)
+}
 # rsfix: the base has the file f and the rule f/. The branch adds readme and a fixup! commit.
 # The worktree removes f in the index and has an ignored directory f with two local files.
 rsfix() {
@@ -190,12 +196,16 @@ rsfix() {
   git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra; git config rebase.autoStash true
   H=$(git rev-parse HEAD); I=$(git write-tree)
 }
-for fix in envfix rsfix dirfix; do
+for fix in envfix rsfix dirfix casefix; do
   for kind in autosquash reword; do
     $fix
     if [ $fix = dirfix ] && { [ "$(id -u)" -eq 0 ] || ls secrets >/dev/null 2>&1; }; then
       echo "SKIP $fix, $kind: the test process can read a directory with the mode 0300, for example as root"
       chmod 0700 secrets; continue
+    fi
+    if [ $fix = casefix ] && [ "$(cat secrets/.env secrets/.ENV)" != "$(printf 'local\nupper')" ]; then
+      echo "SKIP $fix, $kind: the file system ignores case, so secrets/.env and secrets/.ENV cannot both exist"
+      continue
     fi
     expect fail "$fix, $kind: clean stops" 'Use a separate clean worktree' clean
     check "$fix, $kind: the steps stop before the rebase" eval "! steps $kind"
@@ -206,6 +216,9 @@ for fix in envfix rsfix dirfix; do
         check "$fix, $kind: clean shows the warning of Git" grep -q 'Permission denied' "$T/last"
         check "$fix, $kind: both local files keep their content" test "$(cat secrets/.env secrets/keep)" = "$(printf 'local\nkeep')"
         chmod 0700 secrets ;;
+      casefix)
+        check "$fix, $kind: clean shows the local file" grep -qF '!! secrets/.env' "$T/last"
+        check "$fix, $kind: both files keep their content" test "$(cat secrets/.env secrets/.ENV)" = "$(printf 'local\nupper')" ;;
     esac
     check "$fix, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
     check "$fix, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
@@ -219,7 +232,16 @@ check "a separate clean worktree: no fixup! commits" test -z "$(git log --format
 cd ../a
 check "a separate clean worktree: the local .env keeps its content" test "$(cat .env)" = local
 fixture; git config core.worktree "$F/missing"
-expect fail "clean: Git cannot read the status" 'cannot read the status of the worktree' clean
+expect fail "clean: Git cannot read the status" 'git status failed with code 128' clean
+check "clean: the report shows the output of Git" grep -q '^fatal: ' "$T/last"
+
+echo "== amend"
+# The skill corrects only the message of the last commit with git commit --amend --only.
+fixture; echo one > readme; git add readme; c "feat: readme"; TREE=$(git rev-parse 'HEAD^{tree}')
+echo draft > draft; git add draft
+check "amend --only: the command passes" git commit -q --amend --only -m "feat: add readme"
+check "amend --only: the tree of the commit is unchanged" test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+check "amend --only: the draft stays in the index" test "$(git diff --cached --name-only)" = draft
 
 echo "== push"
 # wbranch: a signed work branch feat/w with one commit. Sets W.

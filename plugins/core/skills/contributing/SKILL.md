@@ -297,6 +297,8 @@ If Git reports any of them, stop.
 
 Run `sh <skill>/scripts/contributing.sh clean`.
 The command runs `git status --porcelain=v1 --untracked-files=all --ignored`.
+Then it runs the same command with `git -c core.ignoreCase=false`.
+With `core.ignoreCase=true`, the first status can hide a local file next to a tracked file with a different case.
 If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
 For example, Git can return 0 and write a warning about a directory that it cannot read.
 
@@ -361,7 +363,7 @@ If the repository uses a different package manager, use it instead of `npx`.
 If the repository has no commitlint, compare each final message with the rules above.
 Do this also if the repository has a commit-msg hook.
 
-To correct the last commit, run `git commit --amend`.
+To correct only the last commit message, run `git commit --amend --only`.
 To correct an earlier commit, first check the worktree.
 See [Check the worktree before a rebase](#check-the-worktree-before-a-rebase).
 Then run `git rebase -i --no-autostash --no-update-refs <base>`. Select `reword` for that commit.

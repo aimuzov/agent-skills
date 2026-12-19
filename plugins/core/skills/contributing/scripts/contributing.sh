@@ -118,10 +118,21 @@ check_commits() (
     rmdir "$tmp"
 )
 
+# Print the status with all untracked and ignored files, and the warnings of Git.
+status_all() {
+    git "$@" status --porcelain=v1 --untracked-files=all --ignored 2>&1
+}
+
 # A rebase can delete untracked and ignored files. Stop if Git shows a change or a file.
 # Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
+# core.ignoreCase=true can hide a local file next to a tracked file with another case. The second status shows it.
 cmd_clean() (
-    status=$(git status --porcelain=v1 --untracked-files=all --ignored 2>&1) || die "cannot read the status of the worktree"
+    code=0
+    status=$(status_all && status_all -c core.ignoreCase=false) || code=$?
+    if [ "$code" -ne 0 ]; then
+        printf '%s\n' "$status" | head -n 5 >&2
+        die "cannot read the status of the worktree. git status failed with code $code."
+    fi
     [ -z "$status" ] && exit 0
     printf '%s\n' "$status" | head -n 5 >&2
     die "git status shows local changes, untracked files, ignored files or a warning. Do not rebase here. Use a separate clean worktree."
