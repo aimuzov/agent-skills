@@ -204,18 +204,28 @@ check_push_settings() (
         *) die "cannot read push.recurseSubmodules" ;;
     esac
     # After a push, Git updates local refs through the fetch refspecs of origin.
-    # Stop if a refspec can update a local branch.
+    # Supported: a destination under refs/remotes/, or a source and a destination
+    # in a fixed namespace other than refs/heads/ and refs/tags/, for example refs/pull/ or refs/notes/.
     specs=$(git config --get-all remote.origin.fetch) || [ $? -eq 1 ] || die "cannot read remote.origin.fetch"
     set -f
     IFS='
 '
     for spec in $specs; do
-        case $spec in *:*) ;; *) continue ;; esac
-        case ${spec#*:} in
-            '' | refs/remotes/* | refs/tags/*) ;;
-            *) die "remote.origin.fetch has $spec. A push can move a local branch. Stop. Tell the owner." ;;
-        esac
+        case $spec in ^*) continue ;; *:*) ;; *) continue ;; esac
+        spec=${spec#+}
+        src=${spec%%:*} dst=${spec#*:}
+        case $dst in '' | refs/remotes/?*/*) continue ;; esac
+        { other_namespace "$src" && other_namespace "$dst"; } ||
+            die "remote.origin.fetch has $spec. The script does not support this fetch refspec. Stop. Tell the owner."
     done
+)
+
+# Succeed if a ref or a pattern is in a fixed namespace refs/<name>/ other than heads and tags.
+other_namespace() (
+    case $1 in refs/?*/*) ;; *) exit 1 ;; esac
+    name=${1#refs/}
+    name=${name%%/*}
+    case $name in heads | tags | *\** ) exit 1 ;; esac
 )
 
 # Push one commit to one ref of origin with a plain push: no force, no tags, no submodules, no push certificate.

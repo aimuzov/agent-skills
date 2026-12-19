@@ -104,6 +104,7 @@ other_push() { (cd "$F/b"; git fetch -q; git switch -q feat/pr; git pull -q --ff
 # once <command>: a project check that runs the command on its first call only, then passes.
 once() { printf 'if [ ! -e "%s/once" ]; then touch "%s/once"; %s; fi' "$T" "$T" "$1"; }
 FMT='does not have the format'
+NOSUP='The script does not support this fetch refspec'
 
 echo "== names"
 for n in feat/mise-dots fix/42-token-timeout feat/a-b-c-d-e fix/42-a-b-c-d-e feat/2fa; do fixture; expect ok "name $n" '' name "$n"; done
@@ -179,6 +180,7 @@ fixture; M=$(git rev-parse HEAD)
 expect fail "push: main is not a work branch" 'main is not a work branch' push "$M"
 wbranch; git config push.recurseSubmodules only
 expect fail "push: push.recurseSubmodules=only stops before the push" "push.recurseSubmodules is 'only'" push "$W"
+check "push: origin has no feat/w (submodules)" test -z "$(rsha feat/w)"
 wbranch; git config push.recurseSubmodules ''
 expect fail "push: push.recurseSubmodules with an empty value" "push.recurseSubmodules is ''" push "$W"
 wbranch; printf '[push]\n\trecurseSubmodules\n' >> .git/config
@@ -186,12 +188,18 @@ expect fail "push: push.recurseSubmodules without a value" "push.recurseSubmodul
 wbranch; git config push.recurseSubmodules no
 expect ok "push: push.recurseSubmodules=no" "pushed $W to feat/w" push "$W"
 wbranch; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/feat/w:refs/heads/save
-expect fail "push: a fetch refspec to the local branch save" 'remote.origin.fetch has +refs/heads/feat/w:refs/heads/save' push "$W"
+expect fail "push: a fetch refspec to the local branch save" "$NOSUP" push "$W"
 check "push: save keeps its SHA" test "$(git rev-parse save)" = "$S"
 check "push: origin has no feat/w (refspec)" test -z "$(rsha feat/w)"
 wbranch; git config --add remote.origin.fetch '+refs/heads/*:refs/heads/*'
-expect fail "push: a fetch refspec pattern to local branches" 'remote.origin.fetch has +refs/heads/*:refs/heads/*' push "$W"
-check "push: origin has no feat/w (submodules)" test -z "$(rsha feat/w)"
+expect fail "push: a fetch refspec pattern to local branches" "$NOSUP" push "$W"
+check "push: origin has no feat/w (refspec pattern)" test -z "$(rsha feat/w)"
+wbranch; git tag -a -m release release; R=$(git rev-parse release); git config remote.origin.fetch +refs/heads/feat/w:refs/tags/release
+expect fail "push: a fetch refspec from a branch to a local tag" "$NOSUP" push "$W"
+check "push: the tag release keeps its SHA" test "$(git rev-parse release)" = "$R"
+check "push: the tag release is still an annotated tag" test "$(git cat-file -t release)" = tag
+wbranch; git config --add remote.origin.fetch '+refs/pull/*/head:refs/pull/*'; git config --add remote.origin.fetch '+refs/notes/*:refs/notes/*'
+expect ok "push: fetch refspecs for refs/pull and refs/notes" "pushed $W to feat/w" push "$W"
 wbranch; printf '#!/bin/sh\ngit update-ref refs/heads/feat/w refs/heads/main\n' > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
 expect fail "push: the server ref is not the pushed SHA: report" "origin feat/w is $(git rev-parse main) now" push "$W"
 
@@ -229,7 +237,6 @@ prfix; cu "feat: unsigned"; pub; git tag origin/main HEAD
 expect fail "tag origin/main on an unsigned head" 'no valid signature' verify 1 "$HEADSHA"
 prfix; git fetch -q; (cd "$F/b"; git push -q origin --delete feat/pr)
 expect fail "PR branch deleted on origin" 'cannot fetch main and feat/pr' verify 1 "$HEADSHA"
-prfix; cu "feat: unsigned"; pub
 prfix; advance_main lag
 expect 3 "base lag gives code 3" 'is not an ancestor' verify 1 "$HEADSHA"
 prfix; git switch -q main; git switch -q -c side; echo m > m.txt; git add m.txt; c "feat: side"; git switch -q feat/pr
@@ -309,10 +316,17 @@ prfix; git config push.recurseSubmodules ''; mainwt; M=$(git rev-parse main)
 expect fail "push.recurseSubmodules with an empty value: merge stops before main changes" "push.recurseSubmodules is ''" merge 1 "$HEADSHA"
 check "local main unchanged (empty submodule mode)" test "$(git rev-parse main)" = "$M"
 prfix; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/main:refs/heads/save; mainwt; M=$(git rev-parse main)
-expect fail "a fetch refspec to the local branch save: merge stops before main changes" 'remote.origin.fetch has +refs/heads/main:refs/heads/save' merge 1 "$HEADSHA"
+expect fail "a fetch refspec to the local branch save: merge stops before main changes" "$NOSUP" merge 1 "$HEADSHA"
 check "save keeps its SHA (merge)" test "$(git rev-parse save)" = "$S"
 check "local main unchanged (refspec)" test "$(git rev-parse main)" = "$M"
 check "origin main unchanged (refspec)" test "$(rsha main)" = "$M"
+prfix; git tag -a -m release release; R=$(git rev-parse release); git config remote.origin.fetch +refs/heads/main:refs/tags/release; mainwt; M=$(git rev-parse main)
+expect fail "a fetch refspec from main to a local tag: merge stops before main changes" "$NOSUP" merge 1 "$HEADSHA"
+check "the tag release keeps its SHA (merge)" test "$(git rev-parse release)" = "$R"
+check "the tag release is still an annotated tag (merge)" test "$(git cat-file -t release)" = tag
+check "local main unchanged (tag refspec)" test "$(git rev-parse main)" = "$M"
+prfix; git config --add remote.origin.fetch '+refs/pull/*/head:refs/pull/*'; mainwt
+expect ok "a fetch refspec for refs/pull: merge passes" 'PR 1 is merged' merge 1 "$HEADSHA"
 prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
 expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
 check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"

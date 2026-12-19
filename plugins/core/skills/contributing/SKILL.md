@@ -413,8 +413,17 @@ The command runs `verify` again.
 Before it changes `main`, it checks the push settings that `push` also checks:
 
 - `push.recurseSubmodules` is absent or has the value `no`.
-- No fetch refspec of `origin` writes to a local branch, for example `+refs/heads/*:refs/heads/*`.
+- Each fetch refspec of `origin` is in the supported set.
   After a push, Git updates local refs through these refspecs.
+  A wrong refspec can move a local branch or replace an annotated tag.
+
+The script supports these fetch refspecs:
+
+- a destination under `refs/remotes/`, for example the Git default `+refs/heads/*:refs/remotes/origin/*`
+- a source and a destination in a fixed namespace other than `refs/heads/` and `refs/tags/`, for example `+refs/pull/*/head:refs/pull/*` or `+refs/notes/*:refs/notes/*`
+- a negative refspec or a refspec without a destination
+
+For other refspecs, the script stops with "The script does not support this fetch refspec."
 
 If a setting is different, the command stops. Tell the owner.
 
