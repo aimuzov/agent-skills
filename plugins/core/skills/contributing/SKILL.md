@@ -233,7 +233,10 @@ The body and footers are optional.
 
 1. Run `git revert --no-edit <sha>`.
 2. Run `git commit --amend`.
-3. Replace the default Git header `Revert "..."` with `revert: <header of the reverted commit>`.
+3. Replace the default Git header `Revert "..."` with a new header.
+   Use the type `revert` and the rules in [Header](#header).
+   For example, write `revert(core): restore the previous Git checks`.
+   Do not copy the header of the reverted commit, because the result can be longer than 72 characters.
 4. Write `This reverts commit <full sha>.` in the body.
 
 ### Prepare a branch
