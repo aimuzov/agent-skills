@@ -248,37 +248,49 @@ for fix in revfile revdir; do
   cd ../a
   check "$fix, a separate clean worktree: the local data keeps its content" test "$(find .env -type f -exec cat {} +)" = "$L"
 done
-# statfix <on|off>: the base has config. The branch feat/st adds readme, then changes config.
-# core.ignoreStat=true before git worktree add ../w: Git marks config as assume-unchanged.
-# off: core.ignoreStat=false after git worktree add. The flag stays. ../w deletes config.
+# statfix <on|off|skip>: the base has config. The branch feat/st adds readme, changes config
+# and has a fixup! commit for readme. ../w is a worktree of feat/st that deletes config.
+# on: core.ignoreStat=true before git worktree add. Git marks config as assume-unchanged.
+# off: core.ignoreStat=false after git worktree add. The flag stays.
+# skip: no core.ignoreStat. ../w marks config as skip-worktree outside a sparse checkout.
 statfix() {
   fixture; echo base > config; git add config; c "base: config"; B0=$(git rev-parse HEAD)
   git switch -q -c feat/st; echo one > readme; git add readme; c "feat: readme"; echo next > config; git commit -qam "feat: next"; C2=$(git rev-parse HEAD)
-  git switch -q --detach; git config core.ignoreStat true; git worktree add -q ../w feat/st
-  [ "$1" = on ] || git config core.ignoreStat false
-  cd ../w; rm config; FL=$(git ls-files -v); ST=$(git status --porcelain); H=$(git rev-parse HEAD); I=$(git write-tree)
+  echo two > readme; git commit -qam "fixup! feat: readme"
+  git switch -q --detach; [ "$1" = skip ] || git config core.ignoreStat true; git worktree add -q ../w feat/st
+  [ "$1" != off ] || git config core.ignoreStat false
+  cd ../w; W=$(pwd); [ "$1" != skip ] || git update-index --skip-worktree config
+  rm config; FL=$(git ls-files -v); ST=$(git status --porcelain); H=$(git rev-parse HEAD); I=$(git write-tree)
 }
-for opt in on off; do
-  for kind in revert reword; do
-    statfix $opt
-    if [ $kind = revert ]; then B=$C2; else B=$B0; fi
-    check "ignoreStat $opt, $kind: Git marks config as assume-unchanged" grep -qx 'h config' <<<"$FL"
-    expect fail "ignoreStat $opt, $kind: clean stops" 'assume-unchanged or skip-worktree' clean
-    check "ignoreStat $opt, $kind: the steps stop before the $kind" eval "! steps $kind"
-    check "ignoreStat $opt, $kind: config stays absent" test ! -e config
-    check "ignoreStat $opt, $kind: the status is unchanged" test "$(git status --porcelain)" = "$ST"
-    check "ignoreStat $opt, $kind: the flags are unchanged" test "$(git ls-files -v)" = "$FL"
-    check "ignoreStat $opt, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
-    check "ignoreStat $opt, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
+for opt in on off skip; do
+  for kind in revert reword autosquash; do
+    for where in root subdirectory; do
+      statfix $opt
+      if [ $kind = revert ]; then B=$C2; else B=$B0; fi
+      L="$opt, $kind, $where"
+      check "$L: Git marks config as assume-unchanged or skip-worktree" grep -qxE '[hS] config' <<<"$FL"
+      [ $where = root ] || { mkdir build; cd build; }
+      expect fail "$L: clean stops" 'assume-unchanged or skip-worktree' clean
+      check "$L: the steps stop before the $kind" eval "! steps $kind"
+      cd "$W"
+      check "$L: config stays absent" test ! -e config
+      check "$L: the status is unchanged" test "$(git status --porcelain)" = "$ST"
+      check "$L: the flags are unchanged" test "$(git ls-files -v)" = "$FL"
+      check "$L: the index is unchanged" test "$(git write-tree)" = "$I"
+      check "$L: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
+    done
   done
 done
-fixture; echo one > readme; git add readme; c "base: readme"; git update-index --skip-worktree readme; echo local > readme
-expect fail "skip-worktree: clean stops" 'assume-unchanged or skip-worktree' clean
-check "skip-worktree: the flag is unchanged" test "$(git ls-files -v readme)" = 'S readme'
+# A sparse checkout of docs. The worktree has app/f with a local text outside docs.
+fixture; mkdir app docs; echo shipped > app/f; echo d > docs/d; git add app docs; c "base: files"; git sparse-checkout set docs
+mkdir app; echo private > app/f; cp .git/index "$F/index.before"
+expect fail "a sparse checkout with a local file outside docs: clean stops" 'Do not revert or rebase here' clean
+check "a sparse checkout: app/f keeps the local text" test "$(cat app/f)" = private
+check "a sparse checkout: the index file does not change" cmp -s .git/index "$F/index.before"
 fixture; mkdir app other; echo 1 > app/f; echo 1 > other/g; git add app other; c "base: files"; git sparse-checkout set other
 expect ok "a sparse checkout: clean passes" '' clean
 fixture; git config core.worktree "$F/missing"
-expect fail "clean: Git cannot read the status" 'git status failed with code 128' clean
+expect fail "clean: Git cannot read the index" 'failed with code 128' clean
 check "clean: the report shows the output of Git" grep -q '^fatal: ' "$T/last"
 
 echo "== amend"

@@ -307,13 +307,15 @@ With `core.ignoreCase=true`, the first status can hide a local file next to a tr
 If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
 For example, Git can return 0 and write a warning about a directory that it cannot read.
 
-Before the status, the command reads the flags of the index with `git ls-files -v`.
+Before the status check, the command reads the index flags for the entire worktree.
+It uses `git ls-files -v` in the root of the worktree, also if you run it from a subdirectory.
 `git status` does not show changes to files with the flag assume-unchanged or skip-worktree.
 With `core.ignoreStat=true`, Git sets assume-unchanged itself.
 If Git marks a file as assume-unchanged or skip-worktree, the command stops.
 In a sparse checkout, skip-worktree files do not stop the command.
 
 The command does not change the flags. Tell the owner.
+The status checks do not write the updated flags to the index.
 
 If the project has local files, revert or rebase in a separate clean worktree:
 

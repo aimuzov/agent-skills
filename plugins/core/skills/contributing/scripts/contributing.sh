@@ -118,13 +118,19 @@ check_commits() (
     rmdir "$tmp"
 )
 
-# require_status <dir> <message> <status options>: stop with the message if git status in <dir> shows a line.
+# require_status <dir> <message> <status options>: stop with the message if git status shows a line
+# for the worktree of <dir>. The checks cover the entire worktree, also from a subdirectory.
 # git status does not show changes to files with the flag assume-unchanged or skip-worktree.
 # Git sets assume-unchanged itself with core.ignoreStat=true. A sparse checkout sets skip-worktree on purpose.
 # Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
 # core.ignoreCase=true can hide a local file next to a tracked file with another case. The second status shows it.
 require_status() (
-    dir=$1 message=$2
+    message=$2
+    dir=$(git -C "$1" rev-parse --show-toplevel 2>&1) || {
+        code=$?
+        printf '%s\n' "$dir" | head -n 5 >&2
+        die "cannot find the root of the worktree. git rev-parse failed with code $code."
+    }
     shift 2
     files=$(git -C "$dir" ls-files -v) || die "cannot list the files of the index. git ls-files failed with code $?."
     flags='^[a-z] '
@@ -134,9 +140,10 @@ require_status() (
         printf '%s\n' "$hidden" | head -n 5 >&2
         die "Git marks files as assume-unchanged or skip-worktree, so git status can hide their changes. Stop. Tell the owner."
     fi
+    # GIT_OPTIONAL_LOCKS=0: git status does not write the updated flags to the index.
     code=0
-    status=$(git -C "$dir" status --porcelain=v1 "$@" 2>&1 &&
-        git -C "$dir" -c core.ignoreCase=false status --porcelain=v1 "$@" 2>&1) || code=$?
+    status=$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" status --porcelain=v1 "$@" 2>&1 &&
+        GIT_OPTIONAL_LOCKS=0 git -C "$dir" -c core.ignoreCase=false status --porcelain=v1 "$@" 2>&1) || code=$?
     if [ "$code" -ne 0 ]; then
         printf '%s\n' "$status" | head -n 5 >&2
         die "cannot read the status of the worktree. git status failed with code $code."
