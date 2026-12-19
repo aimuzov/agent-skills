@@ -163,7 +163,6 @@ The script checks the proposed name, the start SHA and both names on `origin` be
 It uses the same name check as `name`.
 It reads `origin` with `git ls-remote --exit-code` and compares the full name of each branch.
 If `git ls-remote` fails, the script stops.
-Before the rename, the script checks the current branch and its SHA again.
 
 The script renames the branch only in the local repository.
 Do not do other work in this worktree during the rename.
@@ -269,10 +268,11 @@ Do not use the worktree for other work during the checks.
 The `push` command pushes only a work branch.
 `HEAD` must be on that branch and at the checked SHA.
 The command checks the URLs of `origin` as [Merge a pull request](#merge-a-pull-request) describes.
-It uses the same plain push as `merge`.
+It checks the push settings and uses the same plain push as `merge`.
 After the push, it reads the branch on `origin`. If the branch is not at the SHA, the command stops.
 
-If `origin` has other commits on the branch, the plain push fails, for example after a rebase of a published branch.
+If the remote tip is not an ancestor of the new head, Git rejects the push.
+This occurs, for example, after a rebase of a published branch.
 Then the command stops. Tell the owner.
 The owner decides how to continue.
 
@@ -409,13 +409,24 @@ The script omits URLs from its own messages. Git errors can include URLs.
 If `main` is not in a worktree, run `git worktree add <path> main`.
 Then run the command again.
 
-The command runs `verify` again and fast-forwards local `main` to the head.
-If local `main` has other commits, the fast-forward fails and the command stops.
+The command runs `verify` again.
+Before it changes `main`, it checks the push settings that `push` also checks:
+
+- `push.recurseSubmodules` is absent or has the value `no`.
+- No fetch refspec of `origin` writes to a local branch, for example `+refs/heads/*:refs/heads/*`.
+  After a push, Git updates local refs through these refspecs.
+
+If a setting is different, the command stops. Tell the owner.
+
+Local `main` must be an ancestor of the head.
+The command fast-forwards local `main` with `git merge --ff-only --no-squash <head>^{commit}`.
+The option `--no-squash` overrides `branch.main.mergeOptions`.
+If local `main` is not the head after the fast-forward, the command stops before the push.
+If local `main` is already the head, for example after a rejected push, the command continues.
+
 Then the command pushes the head with a plain push:
 `git push --no-follow-tags --no-signed --recurse-submodules=no origin <head>^{commit}:refs/heads/main`.
 The push has no force, no tags, no submodules and no push certificate.
-If `push.recurseSubmodules` has a value other than `no`, the command stops before it changes `main`.
-Then tell the owner.
 
 After the push, the command reads `main` on `origin`.
 The value is a SHA, `absent` (`origin` has no `main`) or `unknown` (the command could not read `main`).

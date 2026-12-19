@@ -178,7 +178,19 @@ expect fail "push: HEAD is not the checked SHA" "not the checked $W" push "$W"
 fixture; M=$(git rev-parse HEAD)
 expect fail "push: main is not a work branch" 'main is not a work branch' push "$M"
 wbranch; git config push.recurseSubmodules only
-expect fail "push: push.recurseSubmodules=only stops before the push" 'push.recurseSubmodules is only' push "$W"
+expect fail "push: push.recurseSubmodules=only stops before the push" "push.recurseSubmodules is 'only'" push "$W"
+wbranch; git config push.recurseSubmodules ''
+expect fail "push: push.recurseSubmodules with an empty value" "push.recurseSubmodules is ''" push "$W"
+wbranch; printf '[push]\n\trecurseSubmodules\n' >> .git/config
+expect fail "push: push.recurseSubmodules without a value" "push.recurseSubmodules is ''" push "$W"
+wbranch; git config push.recurseSubmodules no
+expect ok "push: push.recurseSubmodules=no" "pushed $W to feat/w" push "$W"
+wbranch; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/feat/w:refs/heads/save
+expect fail "push: a fetch refspec to the local branch save" 'remote.origin.fetch has +refs/heads/feat/w:refs/heads/save' push "$W"
+check "push: save keeps its SHA" test "$(git rev-parse save)" = "$S"
+check "push: origin has no feat/w (refspec)" test -z "$(rsha feat/w)"
+wbranch; git config --add remote.origin.fetch '+refs/heads/*:refs/heads/*'
+expect fail "push: a fetch refspec pattern to local branches" 'remote.origin.fetch has +refs/heads/*:refs/heads/*' push "$W"
 check "push: origin has no feat/w (submodules)" test -z "$(rsha feat/w)"
 wbranch; printf '#!/bin/sh\ngit update-ref refs/heads/feat/w refs/heads/main\n' > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
 expect fail "push: the server ref is not the pushed SHA: report" "origin feat/w is $(git rev-parse main) now" push "$W"
@@ -247,7 +259,7 @@ prfix; CONTRIBUTING_CHECK=$(once "cd '$F/b' && git fetch -q && git push -q origi
 
 echo "== merge"
 prfix; mainwt; (cd ../mainwt; cu "local extra")
-expect fail "extra local main before the run" 'local main cannot fast-forward' merge 1 "$HEADSHA"
+expect fail "extra local main before the run" 'is not an ancestor of' merge 1 "$HEADSHA"
 check "origin main unchanged (extra)" test "$(rsha main)" = "$(git rev-parse origin/main)"
 prfix; mainwt "../main wt"
 expect ok "merge from a linked main worktree with a space" 'PR 1 is merged' merge 1 "$HEADSHA"
@@ -290,9 +302,24 @@ printf '#!/bin/sh\necho "${GIT_PUSH_CERT:-none}" > "%s/cert"\n' "$F" > "$F/remot
 expect ok "push.gpgSign and a server that accepts push certificates" 'PR 1 is merged' merge 1 "$HEADSHA"
 check "the push has no push certificate" grep -qx none "$F/cert"
 prfix; git config push.recurseSubmodules only; mainwt; M=$(git rev-parse main)
-expect fail "push.recurseSubmodules=only: merge stops before main changes" 'push.recurseSubmodules is only' merge 1 "$HEADSHA"
+expect fail "push.recurseSubmodules=only: merge stops before main changes" "push.recurseSubmodules is 'only'" merge 1 "$HEADSHA"
 check "local main unchanged (submodules)" test "$(git rev-parse main)" = "$M"
 check "origin main unchanged (submodules)" test "$(rsha main)" = "$M"
+prfix; git config push.recurseSubmodules ''; mainwt; M=$(git rev-parse main)
+expect fail "push.recurseSubmodules with an empty value: merge stops before main changes" "push.recurseSubmodules is ''" merge 1 "$HEADSHA"
+check "local main unchanged (empty submodule mode)" test "$(git rev-parse main)" = "$M"
+prfix; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/main:refs/heads/save; mainwt; M=$(git rev-parse main)
+expect fail "a fetch refspec to the local branch save: merge stops before main changes" 'remote.origin.fetch has +refs/heads/main:refs/heads/save' merge 1 "$HEADSHA"
+check "save keeps its SHA (merge)" test "$(git rev-parse save)" = "$S"
+check "local main unchanged (refspec)" test "$(git rev-parse main)" = "$M"
+check "origin main unchanged (refspec)" test "$(rsha main)" = "$M"
+prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
+expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
+check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"
+prfix; git config branch.main.mergeOptions --squash; mainwt
+expect ok "branch.main.mergeOptions=--squash: merge still fast-forwards" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "local main is head (mergeOptions)" test "$(git rev-parse main)" = "$HEADSHA"
+check "the main worktree has no staged changes (mergeOptions)" git -C ../mainwt diff --cached --quiet
 prfix; mainwt; echo FAIL > "$T/gh-state"
 expect fail "gh cannot read the PR state after the push: report" 'gh cannot read the state of PR 1' merge 1 "$HEADSHA"
 

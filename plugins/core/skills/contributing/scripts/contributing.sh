@@ -192,11 +192,30 @@ origin_repo() (
     printf '%s\n' "$repo"
 )
 
-# The script pushes without submodules. Stop if the project sets another mode.
+# Check the settings that change a push through origin. Run it before each push and before merge changes main.
+# Git exit code 1 means that the key is absent.
 check_push_settings() (
-    mode=$(git config push.recurseSubmodules) || [ $? -eq 1 ] || die "cannot read push.recurseSubmodules"
-    [ -z "$mode" ] || [ "$mode" = no ] ||
-        die "push.recurseSubmodules is $mode, but the script pushes without submodules. Stop. Tell the owner."
+    # The script pushes without submodules. Only the value no agrees with this.
+    code=0
+    mode=$(git config push.recurseSubmodules) || code=$?
+    case $code:$mode in
+        1:* | 0:no) ;;
+        0:*) die "push.recurseSubmodules is '$mode', but the script pushes without submodules. Stop. Tell the owner." ;;
+        *) die "cannot read push.recurseSubmodules" ;;
+    esac
+    # After a push, Git updates local refs through the fetch refspecs of origin.
+    # Stop if a refspec can update a local branch.
+    specs=$(git config --get-all remote.origin.fetch) || [ $? -eq 1 ] || die "cannot read remote.origin.fetch"
+    set -f
+    IFS='
+'
+    for spec in $specs; do
+        case $spec in *:*) ;; *) continue ;; esac
+        case ${spec#*:} in
+            '' | refs/remotes/* | refs/tags/*) ;;
+            *) die "remote.origin.fetch has $spec. A push can move a local branch. Stop. Tell the owner." ;;
+        esac
+    done
 )
 
 # Push one commit to one ref of origin with a plain push: no force, no tags, no submodules, no push certificate.
@@ -270,7 +289,12 @@ cmd_merge() (
     [ -n "$dir" ] || die "main is not in a worktree. Run git worktree add <path> main."
     cmd_verify "$number" "$head" || exit
     check_push_settings || exit 1
-    git -C "$dir" merge --quiet --ff-only "$head^{commit}" || die "local main cannot fast-forward to $head"
+    main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
+    git merge-base --is-ancestor "$main" "$head^{commit}" || die "local main $main is not an ancestor of $head"
+    # --no-squash overrides branch.main.mergeOptions.
+    git -C "$dir" merge --quiet --ff-only --no-squash "$head^{commit}" || die "local main cannot fast-forward to $head"
+    main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
+    [ "$main" = "$head" ] || die "local main is $main after the fast-forward, not $head. Stop. Tell the owner."
     push_commit "$head" refs/heads/main ||
         die "the push of $head to main failed. origin main is $(origin_ref refs/heads/main). The script tried to push $head." \
             "Compare them before you run merge again. Do not reset the changes of other people."
