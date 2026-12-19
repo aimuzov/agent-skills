@@ -5,6 +5,7 @@
 #   contributing.sh start                     print the start SHA of the current branch
 #   contributing.sh rename <old> <new>        rename a new local branch
 #   contributing.sh check <base>              check the signatures and run CONTRIBUTING_CHECK on <base>..HEAD
+#   contributing.sh push <sha>                push the checked SHA of the current work branch
 #   contributing.sh verify <pr-number> <head> check a PR before a merge
 #   contributing.sh merge <pr-number> <head>  fast-forward main to <head> and push it
 #
@@ -36,7 +37,7 @@ die() {
 }
 
 usage() {
-    sed -n '4,9p' "$0" >&2
+    sed -n '4,10p' "$0" >&2
     exit 2
 }
 
@@ -143,7 +144,20 @@ cmd_check() (
     [ "$now_branch" = "$branch" ] || die "the branch changed from $branch to $now_branch during the checks"
     now=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
     [ "$now" = "$tip" ] || die "HEAD moved from $tip to $now during the checks"
-    echo "checked $tip on $branch. Push it with: git push origin $tip^{commit}:refs/heads/$branch"
+    echo "checked $tip on $branch. Push it with: sh $0 push $tip"
+)
+
+# Push the checked SHA of the current work branch to the checked push URL of origin.
+cmd_push() (
+    sha=$1
+    branch=$(current_branch) || exit 1
+    check_name "$branch" || die "$branch is not a work branch. Push only a work branch with this command."
+    tip=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
+    [ "$tip" = "$sha" ] || die "HEAD is $tip, not the checked $sha"
+    urls=$(origin_urls) || exit 1
+    push_commit "${urls##* }" "$sha" "refs/heads/$branch" ||
+        die "the push of $sha to $branch failed. If origin has other commits on $branch, for example after a rebase, stop. Tell the owner."
+    echo "pushed $sha to $branch"
 )
 
 cmd_rename() (
@@ -180,16 +194,57 @@ repo_path() (
     esac
 )
 
-# Print the Git settings that change a URL in a fetch or a push, or nothing.
-# A remote section with the URL as its name also applies to that URL.
+# Stop if a Git setting changes the URL in a fetch or a push:
+# a url.<base>.insteadOf or pushInsteadOf value at the start of the URL (pattern $2),
+# or a remote section with the URL as its name.
+# A key has no newline, so each line of --name-only is one key. git config --get-all reads the values.
 url_settings() (
-    git config --get-regexp '^url\..*\.(push)?insteadof$' | while read -r key prefix; do
-        case $1 in "$prefix"*) echo "$key" ;; esac
+    url=$1 pattern=$2
+    msg="a url.<base>.insteadOf, url.<base>.pushInsteadOf or remote.<URL> setting changes a URL of origin. Stop. Tell the owner."
+    set -f
+    IFS='
+'
+    keys=$(git config --name-only --get-regexp "$pattern") || [ $? -eq 1 ] || die "cannot read the Git settings"
+    for key in $keys; do
+        values=$(git config --get-all "$key") || die "cannot read the Git settings"
+        # An empty value matches each URL.
+        case "
+$values
+" in *"
+
+"*) die "$msg" ;; esac
+        for value in $values; do
+            case $url in "$value"*) die "$msg" ;; esac
+        done
     done
-    git config --name-only --get-regexp '^remote\.' | while read -r key; do
-        case $key in "remote.$1."*) echo "$key" ;; esac
+    keys=$(git config --name-only --get-regexp '^remote\.') || [ $? -eq 1 ] || die "cannot read the Git settings"
+    for key in $keys; do
+        case $key in "remote.$url."*) die "$msg" ;; esac
     done
 )
+
+# Check the URLs of origin for each push and fetch: one fetch URL and one push URL
+# of one GitHub repository, and no Git setting that changes them.
+# Print "<owner/name> <fetch-url> <push-url>".
+origin_urls() (
+    fetch_url=$(git remote get-url --all origin) || die "cannot read the URLs of origin"
+    push_url=$(git remote get-url --push --all origin) || die "cannot read the push URLs of origin"
+    for u in "$fetch_url" "$push_url"; do
+        [ "$(printf '%s\n' "$u" | wc -l)" -eq 1 ] || die "origin has more than one URL. Stop. Tell the owner."
+    done
+    repo=$(repo_path "$fetch_url")
+    { [ -n "$repo" ] && [ "$(repo_path "$push_url")" = "$repo" ]; } ||
+        die "the URLs of origin are not GitHub URLs of one repository. Stop. Tell the owner."
+    url_settings "$fetch_url" '^url\..*\.insteadof$' || exit 1
+    url_settings "$push_url" '^url\..*\.(push)?insteadof$' || exit 1
+    printf '%s %s %s\n' "$repo" "$fetch_url" "$push_url"
+)
+
+# Push one commit to one ref of one URL with a plain push: no force, no tags, no push certificate.
+# The expression <sha>^{commit} names the commit, also if a tag or a branch has the name of the SHA.
+push_commit() {
+    git push --quiet --no-follow-tags --no-signed "$1" "$2^{commit}:$3"
+}
 
 # Check the PR on GitHub and the URLs of origin. Fetch main and the PR branch.
 # Print "<base> <branch> <push-url>".
@@ -205,24 +260,28 @@ $info
 EOF
     repo=$(repo_path "${url%/pull/*}")
     [ -n "$repo" ] || die "GitHub gives an unknown URL for PR $number"
-    fetch_url=$(git remote get-url --all origin) || die "cannot read the URLs of origin"
-    push_url=$(git remote get-url --push --all origin) || die "cannot read the push URLs of origin"
-    for u in "$fetch_url" "$push_url"; do
-        [ "$(printf '%s\n' "$u" | wc -l)" -eq 1 ] || die "origin has more than one URL. Stop. Tell the owner."
-        [ "$(repo_path "$u")" = "$repo" ] || die "a URL of origin is not a GitHub URL of $repo. Stop. Tell the owner."
-        [ -z "$(url_settings "$u")" ] ||
-            die "a Git setting changes a URL of origin: url.<base>.insteadOf, url.<base>.pushInsteadOf or remote.<URL>. Stop. Tell the owner."
-    done
+    urls=$(origin_urls) || exit 1
+    [ "${urls%% *}" = "$repo" ] || die "origin is ${urls%% *}, not the repository $repo of PR $number. Stop. Tell the owner."
+    rest=${urls#* }
+    fetch_url=${rest%% *}
+    push_url=${rest#* }
     [ "$state" = OPEN ] || die "PR $number is $state, not OPEN"
     [ "$base_name" = main ] || die "PR $number has the base $base_name, not main"
     [ "$cross" = false ] || die "PR $number comes from a fork"
     [ "$gh_head" = "$head" ] || die "GitHub shows the head $gh_head, not $head"
     # Fetch from the URL with an empty refmap: only the two refs below change.
     # A symbolic ref would move its target, for example a local branch.
+    # Exit code 1 means a direct ref or no ref.
     for ref in refs/remotes/origin/main "refs/remotes/origin/$pr"; do
-        if git symbolic-ref --quiet "$ref" >/dev/null 2>&1; then die "$ref is a symbolic ref. Remove it."; fi
+        code=0
+        git symbolic-ref --quiet "$ref" >/dev/null 2>&1 || code=$?
+        case $code in
+            1) ;;
+            0) die "$ref is a symbolic ref. Remove it." ;;
+            *) die "cannot read $ref" ;;
+        esac
     done
-    git fetch --quiet --no-tags --refmap= "$fetch_url" \
+    git fetch --quiet --no-tags --no-write-fetch-head --refmap= "$fetch_url" \
         "+refs/heads/main:refs/remotes/origin/main" \
         "+refs/heads/$pr:refs/remotes/origin/$pr" || die "cannot fetch main and $pr from origin"
     base=$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}') || die "origin has no main"
@@ -278,8 +337,10 @@ cmd_merge() (
     git -C "$dir" merge --quiet --ff-only "$head^{commit}" || die "local main cannot move to $head"
     main=$(git rev-parse --verify refs/heads/main) || die "cannot read main"
     [ "$main" = "$head" ] || die "local main is $main, not $head"
-    # Push to the checked URL: no remote settings and no tracking refs apply.
-    git push --quiet --no-follow-tags --no-signed "$url" "$head^{commit}:refs/heads/main" ||
+    # Check the URLs again just before the push. Push to the checked URL: no remote settings apply.
+    urls=$(origin_urls) || exit 1
+    [ "${urls##* }" = "$url" ] || die "the push URL of origin changed after verify. Stop. Tell the owner."
+    push_commit "$url" "$head" refs/heads/main ||
         die "the push of $head to main failed. origin main is $(origin_main "$url"). The script tried to push $head." \
             "Compare them before you run merge again. Do not reset the changes of other people."
     now=$(origin_main "$url")
@@ -303,6 +364,7 @@ case $command:$# in
     start:0) branch=$(current_branch) || exit 1; start_sha "$branch" ;;
     rename:2) cmd_rename "$1" "$2" ;;
     check:1) cmd_check "$1" ;;
+    push:1) is_sha "$1" || die "$1 is not a full SHA"; cmd_push "$1" ;;
     verify:2 | merge:2)
         case $1 in '' | *[!0-9]*) die "$1 is not a PR number" ;; esac
         is_sha "$2" || die "$2 is not a full SHA"

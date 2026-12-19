@@ -32,6 +32,7 @@ In the commands below, `<skill>` is the directory of this skill.
 | --- | --- | --- |
 | `name`, `start`, `rename` | `sh`, Git | branch names |
 | `check <base>` | `sh`, Git, GnuPG with the public key of the owner, the checks of the project | each commit before a push |
+| `push <sha>` | `sh`, Git | the push of a work branch |
 | `verify`, `merge` | `sh`, Git, `gh`, GnuPG with the public key of the owner | a merge |
 
 | exit code | meaning |
@@ -41,7 +42,8 @@ In the commands below, `<skill>` is the directory of this skill.
 | 2 | a usage error |
 | 3 | `origin/main` is not an ancestor of the head. All other checks before this point passed. |
 
-The script never signs commits or pushes. It never rebases and never force-pushes.
+The script does not sign commits. It disables push certificates for each push.
+It never rebases and never force-pushes.
 It sets `GIT_NO_REPLACE_OBJECTS=1`.
 It sets neutral output settings, for example `log.showSignature=false`, for the Git commands that it reads.
 It stops if the environment has `GIT_GRAFT_FILE`, if the repository has the file `info/grafts` or if the repository is shallow.
@@ -243,8 +245,7 @@ Before each push of the branch, do these steps in this sequence:
    If the project has no checks, set it to `true`.
 4. Run `sh <skill>/scripts/contributing.sh check <base>`.
 5. If the script returns 0, run the push command that it prints:
-   `git push origin <sha>^{commit}:refs/heads/<branch>`.
-   This command pushes only the checked commit, also if a tag or a branch has the name of the SHA.
+   `sh <skill>/scripts/contributing.sh push <sha>`.
 
 The `check` command records the branch and the SHA of `HEAD` at the start.
 It makes one list of the commits in `<base>..<sha>`.
@@ -257,6 +258,21 @@ After the checks, the script compares the branch and the SHA again. If one of th
 The script compares only two states.
 It cannot find a switch to another branch and back during the checks.
 Do not use the worktree for other work during the checks.
+
+The `push` command pushes only a work branch.
+`HEAD` must be on that branch and at the checked SHA.
+The command checks the URLs of `origin` as [Merge a pull request](#merge-a-pull-request) describes.
+It uses a plain push without force, tags or a push certificate:
+`git push --no-follow-tags --no-signed <push-url> <sha>^{commit}:refs/heads/<branch>`.
+The expression `<sha>^{commit}` names the commit, so a tag or a branch with the name of the SHA has no effect.
+
+If `origin` has other commits on the branch, the plain push fails, for example after a rebase of a published branch.
+Then the command stops. Tell the owner.
+The owner decides how to continue.
+
+If the owner selects a new branch, give it a new name that follows the branch rules.
+Use the SHA of `origin/main` that the rebase used as the new base.
+Then do the steps above again.
 
 A rebase, an autosquash or a reword makes new commits.
 Each new commit needs the signature of the owner key.
@@ -360,9 +376,10 @@ After a rebase, the new head needs a new review.
 `verify` does not push and does not change local branches.
 It runs the project checks in temporary worktrees.
 
-It fetches from the fetch URL of `origin` with an empty refmap.
+It fetches from the fetch URL of `origin` with an empty refmap and without `FETCH_HEAD`.
 Only `refs/remotes/origin/main` and `refs/remotes/origin/<branch>` change.
 If one of these two refs is a symbolic ref, the script stops before the fetch.
+If the script cannot read one of these refs, it also stops.
 The fetch refspecs of the remote do not apply.
 It checks these items:
 
@@ -386,15 +403,18 @@ Each form can end with `.git`.
 The script rejects all other URLs, for example a URL with a user name and a password.
 
 Git can change a URL in a fetch or a push.
-The script stops if one of these settings applies to a checked URL:
+The script checks the URLs of `origin` before each fetch and each push.
+It stops if one of these settings applies to a URL:
 
 - `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` with a value at the start of the URL
 - a remote section with the URL as its name, for example `remote.<URL>.fetch`
 
-The messages of the script do not show the URLs.
+If the script cannot read the Git settings, it stops.
+
 The `verify` command keeps the push URL in a temporary file for `merge`.
 The output of the project checks does not change this value.
-Error messages of Git can show a URL.
+The script omits URLs from its own messages.
+Git errors can include URLs.
 
 `merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
@@ -405,7 +425,10 @@ The command runs `verify` again.
 Local `main` must be an ancestor of the head.
 The command checks that the worktree is on `main` and fast-forwards local `main` to the head.
 
-It pushes the head SHA to the push URL that `verify` checked.
+Just before the push, the command checks the URLs of `origin` again.
+The push URL must be the URL that `verify` checked.
+
+It pushes the head SHA to this push URL.
 It uses a plain push without force, tags or a push certificate:
 `git push --no-follow-tags --no-signed <push-url> <head>^{commit}:refs/heads/main`.
 The expression `<head>^{commit}` names the commit, so a tag or a branch with the name of the SHA has no effect.
@@ -442,7 +465,7 @@ The push can still pass after one of these changes:
 
 - `main` on `origin` moved to a commit of the PR.
 - Someone deleted `main`.
-- Someone pushed a new head to the PR branch. Then the PR stays open, and the command returns 1 after the push.
+- Someone pushed a new head to the PR branch. If the PR stays open, the command returns 1 after the push.
 
 The owner can protect `main` on GitHub: forbid force pushes and the deletion of the branch.
 For a server that the owner controls, `receive.denyNonFastForwards` and `receive.denyDeletes` give the same protection.

@@ -166,14 +166,37 @@ expect ok "log.showSignature in the user settings" 'Push it with' check "$base"
 fixture; base=$(git rev-parse HEAD); git switch -q -c feat/same; c "feat: one"
 CONTRIBUTING_CHECK=$(once "cd '$F/a' && git switch -q -c feat/other") expect fail "a switch to another branch with the same SHA during the checks" 'the branch changed from feat/same to feat/other' check "$base"
 fixture; base=$(git rev-parse HEAD); git switch -q -c feat/w; c "feat: one"; W=$(git rev-parse HEAD); cu "feat: unsigned"; git tag "$W" HEAD; git reset -q --hard HEAD~1
-expect ok "check prints the push command for the checked commit" "git push origin $W^{commit}:refs/heads/feat/w" check "$base"
-sh -c "$(sed -n 's/.*Push it with: //p' "$T/last") -q" 2>/dev/null
+expect ok "check prints the push command for the checked commit" "Push it with: sh $SCRIPT push $W" check "$base"
+check "the printed command runs" sh -c "$(sed -n 's/.*Push it with: //p' "$T/last")"
 check "the printed command pushes the checked commit despite a tag with its name" test "$(rsha feat/w)" = "$W"
+
+echo "== push"
+# wbranch: a signed work branch feat/w with one commit. Sets W.
+wbranch() { fixture; git switch -q -c feat/w; c "feat: one"; W=$(git rev-parse HEAD); }
+wbranch; git remote set-url --add --push origin "$GH"; git remote set-url --add --push origin "$GH"
+expect fail "push: two push URLs" 'more than one URL' push "$W"
+check "push: origin has no feat/w (two URLs)" test -z "$(rsha feat/w)"
+wbranch; git config push.followTags true; git config push.gpgSign true; git tag -a -m local local-only; git -C "$F/remote.git" config receive.certNonceSeed seed
+# shellcheck disable=SC2016 # The hook expands $GIT_PUSH_CERT.
+printf '#!/bin/sh\necho "${GIT_PUSH_CERT:-none}" > "%s/cert"\n' "$F" > "$F/remote.git/hooks/pre-receive"; chmod +x "$F/remote.git/hooks/pre-receive"
+expect ok "push: push.followTags and push.gpgSign" "pushed $W to feat/w" push "$W"
+check "push: origin has no tag local-only" test -z "$(git ls-remote --tags origin local-only)"
+check "push: no push certificate" grep -qx none "$F/cert"
+wbranch; git init -q --bare "$F/gh/test/second.git"; git remote set-url --push origin "$GH"; git config url.git@github.com:test/second.git.pushInsteadOf "$GH"
+expect fail "push: pushInsteadOf rewrites the push URL" 'setting changes a URL of origin' push "$W"
+check "push: the second repository has no feat/w" test -z "$(git -C "$F/gh/test/second.git" rev-parse --verify --quiet refs/heads/feat/w)"
+wbranch; git push -q origin feat/w; git commit -q --amend --allow-empty -m "feat: one again"; W2=$(git rev-parse HEAD)
+expect fail "push: a rewritten published branch gives non-fast-forward" 'stop. Tell the owner' push "$W2"
+check "push: origin keeps the published commit" test "$(rsha feat/w)" = "$W"
+wbranch; c "feat: two"
+expect fail "push: HEAD is not the checked SHA" "not the checked $W" push "$W"
+fixture; M=$(git rev-parse HEAD)
+expect fail "push: main is not a work branch" 'main is not a work branch' push "$M"
 
 echo "== verify"
 prfix; git config log.showSignature true; git config color.ui always
 expect ok "log.showSignature and color.ui in the user settings" '' verify 1 "$HEADSHA"
-NOT='is not a GitHub URL of test/repo'
+NOT='are not GitHub URLs of one repository'
 prfix; git remote set-url origin https://evil.example/x/github.com/test/repo
 expect fail "URL with a prefix before github.com" "$NOT" verify 1 "$HEADSHA"
 prfix; git remote set-url --push origin https://github.com.evil.example/test/repo
@@ -191,13 +214,22 @@ check "save keeps its SHA after verify" test "$(git rev-parse save)" = "$S"
 prfix; git branch save main; S=$(git rev-parse save); git symbolic-ref refs/remotes/origin/feat/pr refs/heads/save
 expect fail "origin/feat/pr is a symbolic ref to the branch save" 'refs/remotes/origin/feat/pr is a symbolic ref' verify 1 "$HEADSHA"
 check "save keeps its SHA after the symbolic ref" test "$(git rev-parse save)" = "$S"
-SET='a Git setting changes a URL of origin'
+SET='setting changes a URL of origin'
 prfix; git config "remote.$GH.fetch" +refs/heads/feat/pr:refs/heads/save
 expect fail "a remote section with the URL of origin as its name" "$SET" verify 1 "$HEADSHA"
 prfix; git remote set-url origin gh:test/repo; git config url.git@github.com:test/repo.git.insteadOf gh:test/repo
 expect ok "an insteadOf rewrite that Git does not apply again" '' verify 1 "$HEADSHA"
 git config url.git@github.com:test/second.git.insteadOf git@github.com:test/repo
 expect fail "a second insteadOf rewrite of the checked URL" "$SET" verify 1 "$HEADSHA"
+prfix; git remote set-url --push origin "$GH"; git config url.git@github.com:test/second.git.pushInsteadOf ''
+expect fail "a pushInsteadOf rule with an empty value" "$SET" verify 1 "$HEADSHA"
+prfix; FAIL_GIT=config expect fail "git config fails: verify stops before the fetch" 'cannot read the Git settings' verify 1 "$HEADSHA"
+prfix; git branch save main; S=$(git rev-parse save); git symbolic-ref refs/remotes/origin/feat/pr refs/heads/save
+FAIL_GIT=symbolic-ref expect fail "symbolic-ref fails: verify stops before the fetch" 'cannot read refs/remotes/origin/main' verify 1 "$HEADSHA"
+check "save keeps its SHA after the symbolic-ref error" test "$(git rev-parse save)" = "$S"
+prfix; git fetch -q origin main; FH=$(cat .git/FETCH_HEAD)
+expect ok "verify keeps FETCH_HEAD" '' verify 1 "$HEADSHA"
+check "FETCH_HEAD did not change" test "$(cat .git/FETCH_HEAD)" = "$FH"
 prfix; expect ok "signed head" '' verify 1 "$HEADSHA"
 prfix; other_push other
 expect fail "other clone pushed to the PR" "origin/feat/pr is" verify 1 "$HEADSHA"
@@ -234,12 +266,12 @@ expect fail "PR base is not main" 'has the base dev' verify 1 "$HEADSHA"
 prfix; ghpr OPEN main feat/pr "$(git rev-parse HEAD~1)"
 expect fail "GitHub shows another head" 'GitHub shows the head' verify 1 "$HEADSHA"
 prfix; ghpr OPEN main feat/pr "$HEADSHA" "https://github.com/someone/else/pull/1"
-expect fail "PR in another repository" 'is not a GitHub URL of someone/else' verify 1 "$HEADSHA"
+expect fail "PR in another repository" 'not the repository someone/else of PR 1' verify 1 "$HEADSHA"
 prfix; rm -f "$T/gh-pr"
 expect fail "gh fails" 'gh cannot read PR 1' verify 1 "$HEADSHA"
 prfix; CONTRIBUTING_CHECK=false expect fail "project check fails" 'project check failed' verify 1 "$HEADSHA"
 prfix; git remote set-url --push origin git@github.com:test/other.git
-expect fail "push URL to another repository" 'is not a GitHub URL of test/repo' verify 1 "$HEADSHA"
+expect fail "push URL to another repository" "$NOT" verify 1 "$HEADSHA"
 prfix; git remote set-url --add --push origin "$GH"; git remote set-url --add --push origin "$GH"
 expect fail "two push URLs" 'more than one URL' verify 1 "$HEADSHA"
 prfix; CONTRIBUTING_CHECK=$(once "cd '$F/b' && git push -q origin --delete feat/pr") expect fail "PR branch deleted during the project checks" 'cannot fetch main and feat/pr' verify 1 "$HEADSHA"
@@ -321,6 +353,10 @@ git config url.git@github.com:test/second.git.pushInsteadOf "$GH"; mainwt
 expect fail "pushInsteadOf rewrites the checked push URL: merge stops" "$SET" merge 1 "$HEADSHA"
 check "the second repository has no main" test -z "$(git -C "$F/gh/test/second.git" rev-parse --verify --quiet refs/heads/main)"
 check "origin main unchanged (pushInsteadOf)" test "$(rsha main)" != "$HEADSHA"
+prfix; git init -q --bare "$F/gh/test/second repo.git"; git remote set-url --push origin "$GH"
+git config "url.git@github.com:test/second repo.git.pushInsteadOf" "$GH"; mainwt
+expect fail "pushInsteadOf with a space in the base: merge stops" "$SET" merge 1 "$HEADSHA"
+check "the second repository has no main (space)" test -z "$(git -C "$F/gh/test/second repo.git" rev-parse --verify --quiet refs/heads/main)"
 prfix; git init -q --bare "$F/gh/test/second.git"; mainwt
 CONTRIBUTING_CHECK='echo push-url=git@github.com:test/second.git' expect ok "the project check prints a push-url line" 'PR 1 is merged' merge 1 "$HEADSHA"
 check "origin main is head (push-url line)" test "$(rsha main)" = "$HEADSHA"
