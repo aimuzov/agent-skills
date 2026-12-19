@@ -12,7 +12,7 @@
 
 ## Acceptance criteria
 
-- [ ] <A check that shows the result, for example "Do the steps again and get the correct result.">
+- [ ] <One observable result, for example "After a socket timeout, the client retries the request once.">
 
 ## Scope
 
