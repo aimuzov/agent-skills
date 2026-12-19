@@ -1,3 +1,4 @@
-# Keep the CodeRabbit summary out of the PR body. See core:contributing.
+# The owner decided to keep the CodeRabbit summary out of the PR body.
+# This setting also removes the summary from the walkthrough comment.
 reviews:
   high_level_summary: false

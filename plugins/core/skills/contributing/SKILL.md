@@ -25,10 +25,24 @@ Tell the owner about the difference.
 If the repository has no rules, follow this skill.
 
 The script [scripts/contributing.sh](scripts/contributing.sh) does the Git checks of this skill.
-It needs only `sh` and Git. Its merge steps also need GnuPG and `gh`.
 In the commands below, `<skill>` is the directory of this skill.
-The script returns 0 for success, 1 for a failed check or a Git error and 2 for a usage error.
 [scripts/contributing-test.sh](scripts/contributing-test.sh) tests the script.
+
+| command | needs | use |
+| --- | --- | --- |
+| `name`, `start`, `rename` | `sh`, Git | branch names |
+| `check <base>` | `sh`, Git, the checks of the project | each commit before a push |
+| `verify`, `merge` | `sh`, Git, `gh`, GnuPG with the public key of the owner | a merge |
+
+| exit code | meaning |
+| --- | --- |
+| 0 | success |
+| 1 | a failed check or a Git error |
+| 2 | a usage error |
+| 3 | `origin/main` is not an ancestor of the head. All other checks before this point passed. |
+
+The script never signs, rebases or force-pushes.
+It sets `GIT_NO_REPLACE_OBJECTS=1` and stops if the repository has grafts or is shallow.
 
 ## Types
 
@@ -105,7 +119,7 @@ If the entry is different or absent, the script stops.
 Do this check at the start of the task and again before each push.
 Use the same steps both times.
 
-1. Get the name with `git branch --show-current`.
+1. Get the name with `git symbolic-ref HEAD`. The output is `refs/heads/<name>`.
 2. If the branch is `main`, skip the name check.
    You can push `main` only after a local fast-forward.
 3. If the branch is a service branch, skip the name check.
@@ -127,11 +141,15 @@ Do not rename a service branch or a shared branch.
 Do not rename a branch of a pull request or a branch of another person.
 Do not rename a branch that the remote has.
 
-To check the last three conditions and rename the branch, run `sh <skill>/scripts/contributing.sh rename <new-name>`.
-The script uses the same name check for the proposed name.
+Run `sh <skill>/scripts/contributing.sh rename <old-name> <new-name>`.
+The script checks the proposed name, the start SHA and both names on `origin` before the rename.
+It uses the same name check as `name`.
 It reads `origin` with `git ls-remote --exit-code` and compares the full name of each branch.
 If `git ls-remote` fails, the script stops.
+Before the rename, the script checks the current branch and its SHA again.
+
 The script renames the branch only in the local repository.
+Do not do other work in this worktree during the rename.
 
 If a condition is false or the script stops, do not rename the branch.
 Do not push it.
@@ -213,6 +231,10 @@ After a rebase on `origin/main`, use the output of `git rev-parse --verify refs/
 Before you use the base, make sure that `git merge-base --is-ancestor <base> HEAD` returns 0.
 
 - Before you push the branch, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`.
+- Before you push the branch, run `sh <skill>/scripts/contributing.sh check <base>`.
+  Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
+  If the project has no checks, set it to `true`.
+  The script runs that command for each commit in a temporary worktree.
 - Do not push `fixup!` commits.
 - Keep merge commits out of the PR branch.
 - To update the branch, use a rebase.
@@ -277,9 +299,10 @@ To correct an earlier commit, run `git rebase -i <base>`. Select `reword` for th
 - Do not invent test results. If you did not run a check, write `Not run`.
   If you ran a check but have no result, write `Results unavailable`.
 - Use `Closes #<n>` only if the PR must close the issue. Otherwise, use `Refs #<n>`.
-- Keep text from bots out of the PR body, for example the CodeRabbit summary.
-  If the repository uses CodeRabbit, set `reviews.high_level_summary: false` in `.coderabbit.yaml`.
-  If a bot already added a block to the body, remove the block.
+- Do not copy text from bots into the PR body, for example the CodeRabbit summary.
+  Do not write `@coderabbitai summary` in the body. CodeRabbit replaces this text with its summary.
+- If a bot adds a block to the body, tell the owner.
+  The owner decides about the settings of the repository.
 
 ## Merge a pull request
 
@@ -292,39 +315,41 @@ Each of these buttons makes new commits without the signature of the owner.
 The head is the full SHA of the PR head that the owner or the review checked.
 The owner key has the primary fingerprint `BCA4500430870F7F8ACCD79D232B0FB88E7805FD`.
 The script compares this fingerprint exactly with the primary key of each signature.
+Only the owner changes this value in the script.
 
-1. Run `sh <skill>/scripts/contributing.sh verify <pr-branch> <head>`.
-2. If the script returns 3, run `sh <skill>/scripts/contributing.sh rebase <pr-branch> <head>`.
-   Run it in the worktree of the PR branch.
-   The last line of the output is the new head. Use the new head in the next steps.
-3. Run `sh <skill>/scripts/contributing.sh merge <pr-branch> <head>`.
+1. Set `CONTRIBUTING_CHECK` as in [Prepare a branch](#prepare-a-branch).
+2. Run `sh <skill>/scripts/contributing.sh verify <pr-number> <head>`.
+3. If the script returns 0, run `sh <skill>/scripts/contributing.sh merge <pr-number> <head>`.
+4. If a command returns another code, stop. Tell the owner the output.
 
-Code 3 means only one thing: `origin/main` moved after the PR started.
-A Git error or a failed check gives 1.
-If the only problem is a commit without the signature of the owner, the owner can also do the rebase.
-For all other problems, do not continue. Tell the owner the reason from the output.
+Code 3 does not show a reason or a time.
+The owner decides about a rebase. Only the owner signs the new commits.
+After a rebase, the new head needs a new review.
 
-All three commands get `main` and the PR branch from `origin` with full refspecs.
-If `origin` has no such branch, they stop.
-They use the SHA of `refs/remotes/origin/main` for one run and do not use the short name `origin/main`.
-They also stop if the PR has a merge commit or a commit without a valid signature of the owner.
+`verify` changes nothing. It checks these items:
 
-The `rebase` command signs each commit again with `--force-rebase`.
-Before the push, it compares the changes of each new commit with the old commit.
-It also checks the signature of each new commit.
-If `CONTRIBUTING_CHECK` contains the check command of the project, the script runs it for each new commit.
-If a check fails, the script resets the branch to the head and does not push.
+- On GitHub, the PR is in the repository of `origin`, is open, has the base `main` and has the head.
+- `main` and the PR branch on `origin`, from a fetch with full refspecs. The PR branch must be at the head.
+- No merge commits in the PR and a valid signature of the owner on each commit.
+- `origin/main` is an ancestor of the head.
+- `CONTRIBUTING_CHECK` passes on each commit.
 
-The push uses `--force-with-lease` with the head. After the push, the script verifies the new head.
-
-The `merge` command uses the worktree of `main`.
+`merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
 Then run the command again.
-The command fast-forwards local `main` to `origin/main` and then to the head.
-It pushes the head SHA, not the local `main`, with a lease on `origin/main`.
 
-After the push, it checks `main` and the PR branch on `origin` and the state of the PR on GitHub.
-If a check fails, it shows the SHA that `main` on `origin` has.
+The command runs `verify` again. Then it fast-forwards local `main` to `origin/main` and then to the head.
+It pushes the head SHA with a plain push, without force: `git push origin <head>:refs/heads/main`.
+If any check fails, it stops before the push.
+
+After the push, the command reads `main` and the PR branch on `origin`.
+It tells you what it pushed and what it found.
+If the PR branch is absent, open the PR on GitHub. Make sure that GitHub shows it as merged.
+
+The checks and the push are separate steps.
+Another person can push to `origin` between them.
+A plain push fails if `main` on `origin` moved.
+The owner can also protect `main` on GitHub: forbid force pushes and the deletion of the branch.
 
 ## Documentation language
 
