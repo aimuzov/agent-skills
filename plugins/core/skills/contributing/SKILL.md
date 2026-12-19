@@ -31,7 +31,7 @@ In the commands below, `<skill>` is the directory of this skill.
 | command | needs | use |
 | --- | --- | --- |
 | `name`, `start`, `rename` | `sh`, Git | branch names |
-| `check <base>` | `sh`, Git, the checks of the project | each commit before a push |
+| `check <base>` | `sh`, Git, GnuPG with the public key of the owner, the checks of the project | each commit before a push |
 | `verify`, `merge` | `sh`, Git, `gh`, GnuPG with the public key of the owner | a merge |
 
 | exit code | meaning |
@@ -42,7 +42,8 @@ In the commands below, `<skill>` is the directory of this skill.
 | 3 | `origin/main` is not an ancestor of the head. All other checks before this point passed. |
 
 The script never signs, rebases or force-pushes.
-It sets `GIT_NO_REPLACE_OBJECTS=1` and stops if the repository has grafts or is shallow.
+It sets `GIT_NO_REPLACE_OBJECTS=1`.
+It stops if the environment has `GIT_GRAFT_FILE`, if the repository has the file `info/grafts` or if the repository is shallow.
 
 ## Types
 
@@ -89,7 +90,7 @@ Research can end without a commit.
 - Use [the issue template](assets/issue.md). Keep all sections.
   If a section does not apply, write the reason.
 - Do not state the result of a research issue in advance.
-- Mark a criterion as done only if you have evidence.
+- Only if you have evidence, mark the criterion as done.
 
 ## Branch
 
@@ -160,7 +161,7 @@ Tell the owner the name and the reason.
 Orca can set the branch name of a worktree automatically.
 `orca orchestration worker-start --worktree new-child` accepts `--name`, but not `--branch`.
 Orca adds a prefix to the name, for example `aimuzov-vps-agents/mise-dots`.
-This name fails the check.
+The prefixed branch name fails the check.
 
 A `new-child` branch can start from a parent branch with commits that are not on main.
 Then the start SHA is the parent commit, not `origin/main`.
@@ -230,14 +231,21 @@ Use the start SHA of the branch.
 After a rebase on `origin/main`, use the output of `git rev-parse --verify refs/remotes/origin/main`.
 Before you use the base, make sure that `git merge-base --is-ancestor <base> HEAD` returns 0.
 
-- Before you push the branch, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`.
+- Before you push the branch, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-update-refs <base>`.
 - Before you push the branch, run `sh <skill>/scripts/contributing.sh check <base>`.
   Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
   If the project has no checks, set it to `true`.
-  The script runs that command for each commit in a temporary worktree.
+  The script checks the owner signature of each commit.
+  Then it runs that command for each commit in a temporary worktree.
+- Before you push the branch, check each message. See [Check a message](#check-a-message).
 - Do not push `fixup!` commits.
 - Keep merge commits out of the PR branch.
 - To update the branch, use a rebase.
+
+A rebase, an autosquash or a reword makes new commits.
+Each new commit needs the signature of the owner.
+Only the owner, or an agent with the permission and the signing key of the owner, rewrites a branch.
+After the owner publishes the new commits, the new head needs a new review.
 
 ### Good messages
 
@@ -285,7 +293,7 @@ If the repository uses a different package manager, use it instead of `npx`.
 If the repository has no checks, compare each message with the rules above.
 
 To correct the last commit, run `git commit --amend`.
-To correct an earlier commit, run `git rebase -i <base>`. Select `reword` for that commit.
+To correct an earlier commit, run `git rebase -i --no-update-refs <base>`. Select `reword` for that commit.
 
 ## Pull request
 
@@ -326,30 +334,45 @@ Code 3 does not show a reason or a time.
 The owner decides about a rebase. Only the owner signs the new commits.
 After a rebase, the new head needs a new review.
 
-`verify` changes nothing. It checks these items:
+`verify` does not push and does not change local branches.
+It fetches `main` and the PR branch into `refs/remotes/origin` and runs the project checks in temporary worktrees.
+It checks these items:
 
 - On GitHub, the PR is in the repository of `origin`, is open, has the base `main` and has the head.
+- `origin` has one fetch URL and one push URL. Both point to the repository of the PR.
 - `main` and the PR branch on `origin`, from a fetch with full refspecs. The PR branch must be at the head.
 - No merge commits in the PR and a valid signature of the owner on each commit.
 - `origin/main` is an ancestor of the head.
 - `CONTRIBUTING_CHECK` passes on each commit.
+- After the project checks, GitHub and `origin` show the same data again.
 
 `merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
 Then run the command again.
+Do not use this worktree or the repository for other work during the merge.
 
-The command runs `verify` again. Then it fast-forwards local `main` to `origin/main` and then to the head.
-It pushes the head SHA with a plain push, without force: `git push origin <head>:refs/heads/main`.
+The command runs `verify` again.
+Local `main` must be an ancestor of the head.
+The command checks that the worktree is on `main` and fast-forwards local `main` to the head.
+It pushes the head SHA with a plain push, without force and without tags:
+`git push --no-follow-tags origin <head>:refs/heads/main`.
 If any check fails, it stops before the push.
 
-After the push, the command reads `main` and the PR branch on `origin`.
-It tells you what it pushed and what it found.
-If the PR branch is absent, open the PR on GitHub. Make sure that GitHub shows it as merged.
+If the push fails, the command shows the SHA of `main` on `origin` and the local SHA.
+`main` on `origin` can already have the head, for example after an error of the connection.
+Compare both SHAs before you run `merge` again.
+Do not reset the changes of other people.
+
+After the push, the command reads `main` on `origin` and the state of the PR on GitHub.
+It returns 0 only if `main` on `origin` is the head and GitHub shows the PR as merged.
+Otherwise, it shows what it found. Unknown means that the command could not read the value.
 
 The checks and the push are separate steps.
 Another person can push to `origin` between them.
-A plain push fails if `main` on `origin` moved.
-The owner can also protect `main` on GitHub: forbid force pushes and the deletion of the branch.
+If the histories diverge, a plain push fails.
+If `main` on `origin` moved to a commit of the PR, or if someone deleted `main`, the push can still pass.
+The owner can protect `main` on GitHub: forbid force pushes and the deletion of the branch.
+For a server that the owner controls, `receive.denyNonFastForwards` and `receive.denyDeletes` give the same protection.
 
 ## Documentation language
 
