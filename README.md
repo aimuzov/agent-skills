@@ -94,14 +94,14 @@ Claude Code uses `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings
 
 ## Dependencies and limitations
 
-The plugins contain Markdown skills and the Go source for `ste-lint`. There are no bundled hooks, agents, MCP servers, startup scripts or package installers. Use the examples as guidance. Before you run a command, review it.
+The plugins contain Markdown skills, the Go source for `ste-lint` and the shell script `contributing.sh`. There are no bundled hooks, agents, MCP servers, startup scripts or package installers. Use the examples as guidance. Before you run a command, review it.
 
 - **tdd-workflow** references an absent ECC detector. Skip the detector. Manually check `CLAUDE_PACKAGE_MANAGER`, project `.claude/package-manager.json`, `package.json` → `packageManager`, the lockfile, then `~/.claude/package-manager.json`, in that order. Match package-lock.json to npm, pnpm-lock.yaml to pnpm, yarn.lock to Yarn and bun.lock or bun.lockb to Bun. Confirm conflicting signals with the project owner. Default to npm if unspecified.
 
   Check `scripts.test` and the project's runner separately.
 - **search-first** can use registry, GitHub or documentation access. Research agents and MCP tools are optional external capabilities. Search manually if unavailable.
 - **verification-loop**, **e2e-testing** and **frontend-a11y** rely on the project's build, lint, test and coverage tools where applicable. Playwright needs browsers and a running application. Accessibility examples target React and Next.js.
-- **contributing** is local reference material for issues, branches, commits, PRs, merges and documentation language. It needs Git, `gh` for issues and GnuPG with the public key of the owner for merges. A repository can have its own commit-msg hook or commitlint configuration. These checks take priority. If the repository includes commitlint, use that version for manual checks.
+- **contributing** is local reference material for issues, branches, commits, PRs, merges and documentation language. Its script needs `sh` and Git, and merges also need `gh` and GnuPG with the public key of the owner. Issues need `gh`. The commit-msg hook or the commitlint configuration of a repository takes priority. If the repository includes commitlint, use that version for manual checks.
 - **asd-ste100** gives rules for English and Russian text. Its optional checker needs Go 1.26 or later to build. It checks English only.
 - **golang-testing** needs Go for execution. **python-testing** uses pytest and optional coverage tooling. **database-migrations** needs the chosen database and migration tool. **docker-patterns** assumes Docker and Compose for live examples. **api-design** is reference material.
 

@@ -24,6 +24,12 @@ If they differ from this skill, give them priority.
 Tell the owner about the difference.
 If the repository has no rules, follow this skill.
 
+The script [scripts/contributing.sh](scripts/contributing.sh) does the Git checks of this skill.
+It needs only `sh` and Git. Its merge steps also need GnuPG and `gh`.
+In the commands below, `<skill>` is the directory of this skill.
+The script returns 0 for success, 1 for a failed check or a Git error and 2 for a usage error.
+[scripts/contributing-test.sh](scripts/contributing-test.sh) tests the script.
+
 ## Types
 
 Use exactly one of these types in commit headers, PR titles and branch names.
@@ -90,13 +96,9 @@ This skill gives no list of service branches.
 If you are not sure about the kind of a branch, ask the owner.
 
 The start SHA is the commit of the branch at its creation.
-Git writes it in the first reflog entry of the branch.
-This entry must start with `branch: Created from`.
-If the entry is different or absent, the start SHA is unknown.
-
-```sh
-git reflog show --format='%H %gs' "refs/heads/$(git branch --show-current)" | tail -n 1
-```
+Git writes it in the first reflog entry of the branch, `branch: Created from ...`.
+To show it, run `sh <skill>/scripts/contributing.sh start`.
+If the entry is different or absent, the script stops.
 
 ### Check the name
 
@@ -109,15 +111,7 @@ Use the same steps both times.
 3. If the branch is a service branch, skip the name check.
    Do not commit to a service branch.
    Do not push a service branch.
-4. Check the name of a work branch.
-   Before a rename, set `name` to the new name and do the check again.
-
-   ```sh
-   name=$(git branch --show-current)
-   printf '%s\n' "$name" |
-     grep -qE '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)/([0-9]+-)?[a-z0-9]+(-[a-z0-9]+){0,4}$'
-   ```
-
+4. Check the name of a work branch with `sh <skill>/scripts/contributing.sh name`.
 5. If the check fails, apply the rules in [Rename a branch](#rename-a-branch).
 
 ### Rename a branch
@@ -125,37 +119,22 @@ Use the same steps both times.
 An agent can rename a work branch only if all these conditions are true.
 
 - The agent or its coordinator created the branch for the current task.
+- The proposed name passes the name check.
 - `HEAD` is at the start SHA. Thus the branch has no commits of the task.
-- The remote has no branch with the old name or the new name.
+- The remote has no branch with the old name or the proposed name.
 
 Do not rename a service branch or a shared branch.
 Do not rename a branch of a pull request or a branch of another person.
 Do not rename a branch that the remote has.
 
-This script checks the last two conditions and renames the branch in the local repository.
-`git ls-remote --exit-code` returns 2 if the remote has no such branch.
-Any other code means that the branch exists or that the command failed.
+To check the last three conditions and rename the branch, run `sh <skill>/scripts/contributing.sh rename <new-name>`.
+The script uses the same name check for the proposed name.
+It reads `origin` with `git ls-remote --exit-code` and compares the full name of each branch.
+If `git ls-remote` fails, the script stops.
+The script renames the branch only in the local repository.
 
-```sh
-sh -eu -s -- '<new-name>' <<'EOF'
-old=$(git branch --show-current)
-new=$1
-start=$(git reflog show --format='%H %gs' "refs/heads/$old" | tail -n 1)
-case $start in
-  *' branch: Created from '*) ;;
-  *) echo "the start SHA of $old is unknown" >&2; exit 1 ;;
-esac
-test "$(git rev-parse HEAD)" = "${start%% *}" || { echo "$old has commits after the start SHA" >&2; exit 1; }
-for name in "$old" "$new"; do
-  code=0
-  git ls-remote --exit-code --heads origin "refs/heads/$name" >/dev/null || code=$?
-  test "$code" -eq 2 || { echo "origin has $name, or ls-remote failed with code $code" >&2; exit 1; }
-done
-git branch -m "$new"
-EOF
-```
-
-If a condition is false or the script stops, do not rename the branch and do not push it.
+If a condition is false or the script stops, do not rename the branch.
+Do not push it.
 Tell the owner the name and the reason.
 
 ### Branches from Orca
@@ -230,7 +209,7 @@ You can make `fixup!` and `squash!` commits locally.
 
 The base is the commit that your first commit of the task comes after.
 Use the start SHA of the branch.
-After a rebase on `origin/main`, use `origin/main`.
+After a rebase on `origin/main`, use the output of `git rev-parse --verify refs/remotes/origin/main`.
 Before you use the base, make sure that `git merge-base --is-ancestor <base> HEAD` returns 0.
 
 - Before you push the branch, run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base>`.
@@ -308,81 +287,41 @@ Do not use the GitHub buttons "Squash and merge", "Rebase and merge" or "Create 
 Each of these buttons makes new commits without the signature of the owner.
 
 The head is the full SHA of the PR head that the owner or the review checked.
-Each script below stops at the first error.
-If a script stops, do not continue. Tell the owner the reason.
+The owner key has the primary fingerprint `BCA4500430870F7F8ACCD79D232B0FB88E7805FD`.
+The script compares this fingerprint exactly with the primary key of each signature.
 
-1. Verify the head.
-2. If the check stops because `origin/main` moved or a signature is bad, rebase the PR branch.
-   Then verify the new head.
-3. Fast-forward main.
+1. Run `sh <skill>/scripts/contributing.sh verify <pr-branch> <head>`.
+2. If the script returns 3, run `sh <skill>/scripts/contributing.sh rebase <pr-branch> <head>`.
+   Run it in the worktree of the PR branch.
+   The last line of the output is the new head. Use the new head in the next steps.
+3. Run `sh <skill>/scripts/contributing.sh merge <pr-branch> <head>`.
 
-### Verify the head
+Code 3 means only one thing: `origin/main` moved after the PR started.
+A Git error or a failed check gives 1.
+If the only problem is a commit without the signature of the owner, the owner can also do the rebase.
+For all other problems, do not continue. Tell the owner the reason from the output.
 
-The check compares the remote PR branch with the head.
-It checks each commit after `origin/main` separately.
-The key `232B0FB88E7805FD` of the owner must sign each commit.
+All three commands get `main` and the PR branch from `origin` with full refspecs.
+If `origin` has no such branch, they stop.
+They use the SHA of `refs/remotes/origin/main` for one run and do not use the short name `origin/main`.
+They also stop if the PR has a merge commit or a commit without a valid signature of the owner.
 
-```sh
-sh -eu -s -- '<pr-branch>' '<head>' <<'EOF'
-pr=$1 head=$2 key=232B0FB88E7805FD
-git fetch origin
-test "$(git rev-parse "refs/remotes/origin/$pr")" = "$head"
-git merge-base --is-ancestor origin/main "$head"
-test -z "$(git rev-list --min-parents=2 "origin/main..$head")"
-for commit in $(git rev-list --reverse "origin/main..$head"); do
-  case $(git log -1 --format='%G? %GF %GP' "$commit") in
-    [GU]\ *"$key"*) echo "$commit: signed" ;;
-    *) echo "$commit: no valid signature of the owner" >&2; exit 1 ;;
-  esac
-done
-EOF
-```
+The `rebase` command signs each commit again with `--force-rebase`.
+Before the push, it compares the changes of each new commit with the old commit.
+It also checks the signature of each new commit.
+If `CONTRIBUTING_CHECK` contains the check command of the project, the script runs it for each new commit.
+If a check fails, the script resets the branch to the head and does not push.
 
-### Rebase the PR branch
+The push uses `--force-with-lease` with the head. After the push, the script verifies the new head.
 
-Run this script in the worktree of the PR branch.
-`--force-rebase` makes and signs each commit again, also when the base is current.
-The push replaces the remote branch only if it is still at the head.
+The `merge` command uses the worktree of `main`.
+If `main` is not in a worktree, run `git worktree add <path> main`.
+Then run the command again.
+The command fast-forwards local `main` to `origin/main` and then to the head.
+It pushes the head SHA, not the local `main`, with a lease on `origin/main`.
 
-```sh
-sh -eu -s -- '<pr-branch>' '<head>' <<'EOF'
-pr=$1 head=$2
-git fetch origin
-test "$(git branch --show-current)" = "$pr"
-test "$(git rev-parse HEAD)" = "$head"
-test "$(git rev-parse "refs/remotes/origin/$pr")" = "$head"
-git rebase --gpg-sign --force-rebase origin/main
-git push --force-with-lease="refs/heads/$pr:$head" origin "HEAD:refs/heads/$pr"
-git rev-parse HEAD
-EOF
-```
-
-The last command shows the new head.
-
-### Fast-forward main
-
-The script uses the worktree that has `main`.
-If no worktree has `main`, the script stops.
-Then run `git worktree add <path> main` and run the script again.
-
-```sh
-sh -eu -s -- '<pr-branch>' '<head>' <<'EOF'
-pr=$1 head=$2
-dir=$(git worktree list --porcelain |
-  awk '/^worktree /{dir = substr($0, 10)} $0 == "branch refs/heads/main"{print dir}')
-test -n "$dir"
-cd "$dir"
-git fetch origin
-git merge --ff-only origin/main
-test "$(git rev-parse main)" = "$(git rev-parse origin/main)"
-test "$(git rev-parse "refs/remotes/origin/$pr")" = "$head"
-git merge --ff-only "$head"
-test "$(git rev-parse main)" = "$head"
-git push origin main
-EOF
-```
-
-After the push, GitHub shows the PR as merged.
+After the push, it checks `main` and the PR branch on `origin` and the state of the PR on GitHub.
+If a check fails, it shows the SHA that `main` on `origin` has.
 
 ## Documentation language
 
