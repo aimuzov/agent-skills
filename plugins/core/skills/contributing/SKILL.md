@@ -31,7 +31,7 @@ In the commands below, `<skill>` is the directory of this skill.
 | command | needs | use |
 | --- | --- | --- |
 | `name`, `start`, `rename` | `sh`, Git | branch names |
-| `clean` | `sh`, Git | the worktree before either rebase |
+| `clean` | `sh`, Git | the worktree before a revert or either rebase |
 | `check <base>` | `sh`, Git, GnuPG with the public key of the owner, the checks of the project | each commit before a push |
 | `push <sha>` | `sh`, Git | the push of a work branch |
 | `verify`, `merge` | `sh`, Git, `gh`, GnuPG with the public key of the owner | a merge |
@@ -231,13 +231,14 @@ The body and footers are optional.
 
 ### Revert a commit
 
-1. Run `git revert --no-edit <sha>`.
-2. Run `git commit --amend`.
-3. Replace the default Git header `Revert "..."` with a new header.
+1. Before you revert a commit, check the worktree. See [Check the worktree](#check-the-worktree).
+2. Run `git revert --no-edit <sha>`.
+3. Follow the steps in [Check a message](#check-a-message) to correct the last commit message.
+4. Replace the default Git header `Revert "..."` with a new header.
    Use the type `revert` and the rules in [Header](#header).
    For example, write `revert(core): restore the previous Git checks`.
    Do not copy the header of the reverted commit, because the result can be longer than 72 characters.
-4. Write `This reverts commit <full sha>.` in the body.
+5. Write `This reverts commit <full sha>.` in the body.
 
 ### Prepare a branch
 
@@ -254,7 +255,7 @@ Keep merge commits and `fixup!` commits out of the PR branch.
 To update the branch, use a rebase.
 Before each push of the branch, do these steps in this sequence:
 
-1. Check the worktree. See [Check the worktree before a rebase](#check-the-worktree-before-a-rebase).
+1. Check the worktree. See [Check the worktree](#check-the-worktree).
 2. Run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-autostash --no-update-refs <base>`.
 3. Check the final message of each commit in `<base>..HEAD`.
    See [Check a message](#check-a-message).
@@ -291,11 +292,12 @@ Only the owner rewrites a branch and signs the new commits.
 An agent can do this only if the owner lets it use the owner key.
 After the owner publishes the new commits, the new head needs a new review.
 
-### Check the worktree before a rebase
+### Check the worktree
 
-A rebase can delete local files that Git does not track, for example `.env`.
+A revert or a rebase changes the worktree from the history.
+It can replace or delete local files that Git does not track, for example `.env`.
 This can occur with a clean index and the default settings of Git.
-Before either rebase, check for staged changes, unstaged changes, untracked files and ignored files.
+Before a revert or either rebase, check for staged changes, unstaged changes, untracked files and ignored files.
 If Git reports any of them, stop.
 
 Run `sh <skill>/scripts/contributing.sh clean`.
@@ -305,7 +307,7 @@ With `core.ignoreCase=true`, the first status can hide a local file next to a tr
 If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
 For example, Git can return 0 and write a warning about a directory that it cannot read.
 
-If the project has local files, rewrite the history in a separate clean worktree:
+If the project has local files, revert or rebase in a separate clean worktree:
 
 1. In the current worktree, run `git switch --detach`.
    The files of the worktree do not change.
@@ -368,7 +370,7 @@ Do this also if the repository has a commit-msg hook.
 
 To correct only the last commit message, run `git commit --amend --only`.
 To correct an earlier commit, first check the worktree.
-See [Check the worktree before a rebase](#check-the-worktree-before-a-rebase).
+See [Check the worktree](#check-the-worktree).
 Then run `git rebase -i --no-autostash --no-update-refs <base>`. Select `reword` for that commit.
 
 ## Pull request

@@ -4,7 +4,7 @@
 #   contributing.sh name [<branch>]           check a branch name (default: the current branch)
 #   contributing.sh start                     print the start SHA of the current branch
 #   contributing.sh rename <old> <new>        rename a new local branch
-#   contributing.sh clean                     check that the worktree is clean before a rebase
+#   contributing.sh clean                     check that the worktree is clean before a revert or a rebase
 #   contributing.sh check <base>              check the signatures and run CONTRIBUTING_CHECK on <base>..HEAD
 #   contributing.sh push <sha>                push the checked SHA of the current work branch
 #   contributing.sh verify <pr-number> <head> check a PR before a merge
@@ -123,7 +123,7 @@ status_all() {
     git "$@" status --porcelain=v1 --untracked-files=all --ignored 2>&1
 }
 
-# A rebase can delete untracked and ignored files. Stop if Git shows a change or a file.
+# A revert or a rebase can replace or delete untracked and ignored files. Stop if Git shows a change or a file.
 # Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
 # core.ignoreCase=true can hide a local file next to a tracked file with another case. The second status shows it.
 cmd_clean() (
@@ -135,7 +135,7 @@ cmd_clean() (
     fi
     [ -z "$status" ] && exit 0
     printf '%s\n' "$status" | head -n 5 >&2
-    die "git status shows local changes, untracked files, ignored files or a warning. Do not rebase here. Use a separate clean worktree."
+    die "git status shows local changes, untracked files, ignored files or a warning. Do not revert or rebase here. Use a separate clean worktree."
 )
 
 # Check the commits of base..HEAD before a push. Print the push command for the checked SHA.

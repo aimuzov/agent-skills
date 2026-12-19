@@ -160,15 +160,15 @@ check "the printed command runs" sh -c "$(sed -n 's/.*Push it with: //p' "$T/out
 check "the printed command pushes the checked commit" test "$(rsha feat/w)" = "$W"
 
 echo "== clean"
-# steps <autosquash|reword>: the SKILL.md steps before a push or a reword: clean, then the rebase.
+# steps <autosquash|reword|revert>: the SKILL.md steps: clean, then the rebase on $B or the revert of $B.
 # The reword selects reword for the first commit and keeps its message.
 steps() {
   op clean >/dev/null 2>&1 || return 1
-  if [ "$1" = autosquash ]; then
-    GIT_SEQUENCE_EDITOR=: git rebase -q -i --autosquash --no-autostash --no-update-refs "$B"
-  else
-    GIT_SEQUENCE_EDITOR='sed -i 1s/^pick/reword/' GIT_EDITOR=true git rebase -q -i --no-autostash --no-update-refs "$B"
-  fi
+  case $1 in
+    autosquash) GIT_SEQUENCE_EDITOR=: git rebase -q -i --autosquash --no-autostash --no-update-refs "$B" ;;
+    reword) GIT_SEQUENCE_EDITOR='sed -i 1s/^pick/reword/' GIT_EDITOR=true git rebase -q -i --no-autostash --no-update-refs "$B" ;;
+    revert) git revert --no-edit "$B" >/dev/null ;;
+  esac
 }
 # envfix [<dir>]: the base has the rule .env and a tracked sample <dir>/.env. The branch adds readme,
 # removes the sample and has a fixup! commit for readme. The worktree has a local <dir>/.env.
@@ -196,8 +196,14 @@ rsfix() {
   git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra; git config rebase.autoStash true
   H=$(git rev-parse HEAD); I=$(git write-tree)
 }
-for fix in envfix rsfix dirfix casefix; do
-  for kind in autosquash reword; do
+# revfile: envfix. The revert of the commit "feat: remove the sample" restores the tracked .env.
+# revdir: revfile with a local directory .env and the file .env/settings.
+revfile() { envfix; B=$(git rev-parse HEAD~1); }
+revdir() { revfile; rm .env; mkdir .env; echo local > .env/settings; }
+for fix in envfix rsfix dirfix casefix revfile revdir; do
+  kinds='autosquash reword'
+  case $fix in rev*) kinds=revert ;; esac
+  for kind in $kinds; do
     $fix
     if [ $fix = dirfix ] && { [ "$(id -u)" -eq 0 ] || ls secrets >/dev/null 2>&1; }; then
       echo "SKIP $fix, $kind: the test process can read a directory with the mode 0300, for example as root"
@@ -207,10 +213,10 @@ for fix in envfix rsfix dirfix casefix; do
       echo "SKIP $fix, $kind: the file system ignores case, so secrets/.env and secrets/.ENV cannot both exist"
       continue
     fi
-    expect fail "$fix, $kind: clean stops" 'Use a separate clean worktree' clean
-    check "$fix, $kind: the steps stop before the rebase" eval "! steps $kind"
+    expect fail "$fix, $kind: clean stops" 'Do not revert or rebase here. Use a separate clean worktree.' clean
+    check "$fix, $kind: the steps stop before the $kind" eval "! steps $kind"
     case $fix in
-      envfix) check "$fix, $kind: .env keeps its content" test "$(cat .env)" = local ;;
+      envfix | revfile) check "$fix, $kind: .env keeps its content" test "$(cat .env)" = local ;;
       rsfix) check "$fix, $kind: both local files keep their content" test "$(cat f/settings f/extra)" = "$(printf 'local\nextra')" ;;
       dirfix)
         check "$fix, $kind: clean shows the warning of Git" grep -q 'Permission denied' "$T/last"
@@ -219,6 +225,7 @@ for fix in envfix rsfix dirfix casefix; do
       casefix)
         check "$fix, $kind: clean shows the local file" grep -qF '!! secrets/.env' "$T/last"
         check "$fix, $kind: both files keep their content" test "$(cat secrets/.env secrets/.ENV)" = "$(printf 'local\nupper')" ;;
+      revdir) check "$fix, $kind: .env/settings keeps its content" test "$(cat .env/settings)" = local ;;
     esac
     check "$fix, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
     check "$fix, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
@@ -231,6 +238,16 @@ check "a separate clean worktree: the autosquash passes" steps autosquash
 check "a separate clean worktree: no fixup! commits" test -z "$(git log --format=%s "$B..HEAD" | grep fixup)"
 cd ../a
 check "a separate clean worktree: the local .env keeps its content" test "$(cat .env)" = local
+for fix in revfile revdir; do
+  $fix; L=$(find .env -type f -exec cat {} +); git switch -q --detach; git worktree add -q ../clean feat/env; cd ../clean
+  check "$fix, a separate clean worktree: the revert passes" steps revert
+  check "$fix, a separate clean worktree: amend --only corrects the message" \
+    git commit -q --amend --only -m "revert(env): restore the sample" -m "This reverts commit $B."
+  check "$fix, a separate clean worktree: the revert restores the sample" test "$(cat .env)" = sample
+  check "$fix, a separate clean worktree: the new header" test "$(git log -1 --format=%s)" = "revert(env): restore the sample"
+  cd ../a
+  check "$fix, a separate clean worktree: the local data keeps its content" test "$(find .env -type f -exec cat {} +)" = "$L"
+done
 fixture; git config core.worktree "$F/missing"
 expect fail "clean: Git cannot read the status" 'git status failed with code 128' clean
 check "clean: the report shows the output of Git" grep -q '^fatal: ' "$T/last"
