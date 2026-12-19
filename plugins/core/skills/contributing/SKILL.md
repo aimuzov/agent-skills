@@ -277,6 +277,9 @@ To correct an earlier commit, run `git rebase -i <base>`. Select `reword` for th
 - Do not invent test results. If you did not run a check, write `Not run`.
   If you ran a check but have no result, write `Results unavailable`.
 - Use `Closes #<n>` only if the PR must close the issue. Otherwise, use `Refs #<n>`.
+- Keep text from bots out of the PR body, for example the CodeRabbit summary.
+  If the repository uses CodeRabbit, set `reviews.high_level_summary: false` in `.coderabbit.yaml`.
+  If a bot already added a block to the body, remove the block.
 
 ## Merge a pull request
 

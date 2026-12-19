@@ -1,0 +1,3 @@
+# Keep the CodeRabbit summary out of the PR body. See core:contributing.
+reviews:
+  high_level_summary: false
