@@ -44,9 +44,22 @@ In the commands below, `<skill>` is the directory of this skill.
 
 The script does not sign commits. It disables push certificates for each push.
 It never rebases and never force-pushes.
-It sets `GIT_NO_REPLACE_OBJECTS=1`.
-It sets neutral output settings, for example `log.showSignature=false`, for the Git commands that it reads.
-It stops if the environment has `GIT_GRAFT_FILE`, if the repository has the file `info/grafts` or if the repository is shallow.
+The `check` and `verify` commands stop in a shallow clone. `merge` runs `verify`, so this also applies to `merge`.
+
+### Trust boundary
+
+The script trusts the local clone: its Git configuration, hooks, refs and environment.
+Only one agent works in the clone during an operation.
+
+The script protects against honest mistakes and normal concurrent changes on `origin`.
+Examples are another push to `main` or to the PR branch, a deleted branch and an old PR state.
+It does not protect against deliberate changes to the local clone.
+
+Server-side protection is a separate condition.
+The owner can enable a GitHub branch rule for `main`.
+This rule blocks force pushes, the deletion of `main` and unsigned commits.
+The script does not change GitHub settings.
+Without this rule, only the signature checks, the local fast-forward and the plain push protect `main`.
 
 ## Types
 
@@ -247,24 +260,17 @@ Before each push of the branch, do these steps in this sequence:
 5. If the script returns 0, run the push command that it prints:
    `sh <skill>/scripts/contributing.sh push <sha>`.
 
-The `check` command records the branch and the SHA of `HEAD` at the start.
-It makes one list of the commits in `<base>..<sha>`.
+The `check` command makes one list of the commits in `<base>..HEAD`.
 It checks the owner signature of each commit in the list.
 Then it runs `CONTRIBUTING_CHECK` for each commit in a full temporary worktree.
-
 If the temporary worktree is partial, for example after a sparse checkout, the script stops.
-After the checks, the script compares the branch and the SHA again. If one of them changed, the script stops.
-
-The script compares only two states.
-It cannot find a switch to another branch and back during the checks.
 Do not use the worktree for other work during the checks.
 
 The `push` command pushes only a work branch.
 `HEAD` must be on that branch and at the checked SHA.
 The command checks the URLs of `origin` as [Merge a pull request](#merge-a-pull-request) describes.
-It uses a plain push without force, tags or a push certificate:
-`git push --no-follow-tags --no-signed <push-url> <sha>^{commit}:refs/heads/<branch>`.
-The expression `<sha>^{commit}` names the commit, so a tag or a branch with the name of the SHA has no effect.
+It uses the same plain push as `merge`.
+After the push, it reads the branch on `origin`. If the branch is not at the SHA, the command stops.
 
 If `origin` has other commits on the branch, the plain push fails, for example after a rebase of a published branch.
 Then the command stops. Tell the owner.
@@ -375,25 +381,21 @@ After a rebase, the new head needs a new review.
 
 `verify` does not push and does not change local branches.
 It runs the project checks in temporary worktrees.
-
-It fetches from the fetch URL of `origin` with an empty refmap and without `FETCH_HEAD`.
+It fetches from `origin` with an empty refmap and without `FETCH_HEAD`.
 Only `refs/remotes/origin/main` and `refs/remotes/origin/<branch>` change.
-If one of these two refs is a symbolic ref, the script stops before the fetch.
-If the script cannot read one of these refs, it also stops.
-The fetch refspecs of the remote do not apply.
 It checks these items:
 
 - On GitHub, the PR is in the repository of `origin`, is open, has the base `main` and has the head.
 - `origin` has one fetch URL and one push URL. Both point to the repository of the PR.
-- No Git setting changes these URLs again in the fetch or the push.
 - `main` and the PR branch on `origin`. The PR branch must be at the head.
 - No merge commits in the PR and a valid signature of the owner on each commit.
 - `origin/main` is an ancestor of the head.
-- `CONTRIBUTING_CHECK` passes on each commit in a full temporary worktree.
-  The signature check and the project checks use the same list of commits.
+- `CONTRIBUTING_CHECK` passes on each commit.
 - After the project checks, GitHub and `origin` show the same data again.
 
-The script accepts only these forms of a URL:
+The script checks the URLs that Git returns for `origin`.
+Git applies `url.<base>.insteadOf` and `url.<base>.pushInsteadOf` before it returns them.
+The script accepts only these forms:
 
 - `https://github.com/<owner>/<name>`
 - `ssh://git@github.com/<owner>/<name>`
@@ -401,74 +403,48 @@ The script accepts only these forms of a URL:
 
 Each form can end with `.git`.
 The script rejects all other URLs, for example a URL with a user name and a password.
-
-Git can change a URL in a fetch or a push.
-The script checks the URLs of `origin` before each fetch and each push.
-It stops if one of these settings applies to a URL:
-
-- `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` with a value at the start of the URL
-- a remote section with the URL as its name, for example `remote.<URL>.fetch`
-
-If the script cannot read the Git settings, it stops.
-
-The `verify` command keeps the push URL in a temporary file for `merge`.
-The output of the project checks does not change this value.
-The script omits URLs from its own messages.
-Git errors can include URLs.
+The script omits URLs from its own messages. Git errors can include URLs.
 
 `merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
 Then run the command again.
-Do not use this worktree or the repository for other work during the merge.
 
-The command runs `verify` again.
-Local `main` must be an ancestor of the head.
-The command checks that the worktree is on `main` and fast-forwards local `main` to the head.
-
-Just before the push, the command checks the URLs of `origin` again.
-The push URL must be the URL that `verify` checked.
-
-It pushes the head SHA to this push URL.
-It uses a plain push without force, tags or a push certificate:
-`git push --no-follow-tags --no-signed <push-url> <head>^{commit}:refs/heads/main`.
-The expression `<head>^{commit}` names the commit, so a tag or a branch with the name of the SHA has no effect.
-The push refspecs of the remote do not apply.
-If any check fails, the command stops before the push.
+The command runs `verify` again and fast-forwards local `main` to the head.
+If local `main` has other commits, the fast-forward fails and the command stops.
+Then the command pushes the head with a plain push:
+`git push --no-follow-tags --no-signed --recurse-submodules=no origin <head>^{commit}:refs/heads/main`.
+The push has no force, no tags, no submodules and no push certificate.
+If `push.recurseSubmodules` has a value other than `no`, the command stops before it changes `main`.
+Then tell the owner.
 
 After the push, the command reads `main` on `origin`.
-It shows one of these values:
+The value is a SHA, `absent` (`origin` has no `main`) or `unknown` (the command could not read `main`).
 
-- a SHA: the commit of `main` on `origin`
-- `absent`: `origin` has no `main`
-- `unknown`: the command could not read `main`
+| result | output of the command | exit code |
+| --- | --- | --- |
+| the push fails | the value of `main` and the head that the command tried to push | 1 |
+| the push succeeds, `main` is not the head | the value of `main`. The command does not read the PR. | 1 |
+| `main` is the head, GitHub shows another PR state | the PR state | 1 |
+| `main` is the head, `gh` cannot read the PR state | the `gh` error | 1 |
+| `main` is the head, the PR is merged | a success message | 0 |
 
-If the push fails, the command shows the value of `main` and the head that it tried to push. Then it stops.
-`main` on `origin` can already have the head, for example after an error of the connection.
+After a failed push, `main` on `origin` can already have the head, for example after an error of the connection.
 Compare both SHAs before you run `merge` again.
 Do not reset the changes of other people.
-
-If the push succeeds and `main` on `origin` is not the head, the command shows the value and stops.
-It does not read the PR.
-
-If the push succeeds and `main` on `origin` matches the head, the script reads the PR state.
-It returns 0 only if GitHub shows the PR as merged.
-If GitHub shows another state, the command shows that state.
-If `gh` cannot read the state, the command shows this error.
-
 If the value of `main` is `unknown`, check `main` manually: `git ls-remote origin refs/heads/main`.
-If the PR state is not `MERGED` or `gh` cannot read it, check the PR separately: `gh pr view <pr-number> --json state`.
+If the PR state is not `MERGED`, check the PR separately: `gh pr view <pr-number> --json state`.
 
 The checks and the push are separate steps.
-Another person can push to `origin` between them.
 If the histories diverge, a plain push fails.
-The push can still pass after one of these changes:
+The script can miss other changes between the last check and the push. For example:
 
-- `main` on `origin` moved to a commit of the PR.
+- Someone moved `main` on `origin` to a commit of the PR.
 - Someone deleted `main`.
-- Someone pushed a new head to the PR branch. If the PR stays open, the command returns 1 after the push.
+- Someone pushed a new head to the PR branch, deleted the PR branch or closed the PR.
+  If GitHub does not show the PR as merged after the push, the command returns 1.
 
-The owner can protect `main` on GitHub: forbid force pushes and the deletion of the branch.
-For a server that the owner controls, `receive.denyNonFastForwards` and `receive.denyDeletes` give the same protection.
+After an error, check `main` on `origin` before you run `merge` again.
+A GitHub branch rule for `main` blocks force pushes and the deletion of `main`. See [Trust boundary](#trust-boundary).
 
 ## Documentation language
 
