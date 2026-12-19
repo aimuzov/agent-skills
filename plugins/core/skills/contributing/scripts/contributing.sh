@@ -204,7 +204,7 @@ check_push_settings() (
         *) die "cannot read push.recurseSubmodules" ;;
     esac
     # After a push, Git updates local refs through the fetch refspecs of origin.
-    # Supported: a destination under refs/remotes/, or a source and a destination
+    # Supported: a destination refs/remotes/<ref>, or a source and a destination
     # in a fixed namespace other than refs/heads/ and refs/tags/, for example refs/pull/ or refs/notes/.
     specs=$(git config --get-all remote.origin.fetch) || [ $? -eq 1 ] || die "cannot read remote.origin.fetch"
     set -f
@@ -214,7 +214,7 @@ check_push_settings() (
         case $spec in ^*) continue ;; *:*) ;; *) continue ;; esac
         spec=${spec#+}
         src=${spec%%:*} dst=${spec#*:}
-        case $dst in '' | refs/remotes/?*/*) continue ;; esac
+        case $dst in '' | refs/remotes/?*) continue ;; esac
         { other_namespace "$src" && other_namespace "$dst"; } ||
             die "remote.origin.fetch has $spec. The script does not support this fetch refspec. Stop. Tell the owner."
     done
@@ -301,8 +301,8 @@ cmd_merge() (
     check_push_settings || exit 1
     main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
     git merge-base --is-ancestor "$main" "$head^{commit}" || die "local main $main is not an ancestor of $head"
-    # --no-squash overrides branch.main.mergeOptions.
-    git -C "$dir" merge --quiet --ff-only --no-squash "$head^{commit}" || die "local main cannot fast-forward to $head"
+    # --no-squash overrides branch.main.mergeOptions. --no-overwrite-ignore keeps ignored local files.
+    git -C "$dir" merge --quiet --ff-only --no-squash --no-overwrite-ignore "$head^{commit}" || die "local main cannot fast-forward to $head"
     main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
     [ "$main" = "$head" ] || die "local main is $main after the fast-forward, not $head. Stop. Tell the owner."
     push_commit "$head" refs/heads/main ||

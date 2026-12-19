@@ -200,6 +200,10 @@ check "push: the tag release keeps its SHA" test "$(git rev-parse release)" = "$
 check "push: the tag release is still an annotated tag" test "$(git cat-file -t release)" = tag
 wbranch; git config --add remote.origin.fetch '+refs/pull/*/head:refs/pull/*'; git config --add remote.origin.fetch '+refs/notes/*:refs/notes/*'
 expect ok "push: fetch refspecs for refs/pull and refs/notes" "pushed $W to feat/w" push "$W"
+wbranch; git config remote.origin.fetch '+refs/heads/*:refs/remotes/*'
+expect ok "push: a fetch refspec to refs/remotes/*" "pushed $W to feat/w" push "$W"
+wbranch; git config --add remote.origin.fetch +refs/heads/feat/w:refs/remotes/single
+expect ok "push: a fetch refspec to refs/remotes/single" "pushed $W to feat/w" push "$W"
 wbranch; printf '#!/bin/sh\ngit update-ref refs/heads/feat/w refs/heads/main\n' > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
 expect fail "push: the server ref is not the pushed SHA: report" "origin feat/w is $(git rev-parse main) now" push "$W"
 
@@ -327,6 +331,18 @@ check "the tag release is still an annotated tag (merge)" test "$(git cat-file -
 check "local main unchanged (tag refspec)" test "$(git rev-parse main)" = "$M"
 prfix; git config --add remote.origin.fetch '+refs/pull/*/head:refs/pull/*'; mainwt
 expect ok "a fetch refspec for refs/pull: merge passes" 'PR 1 is merged' merge 1 "$HEADSHA"
+prfix; git config remote.origin.fetch '+refs/heads/*:refs/remotes/*'; git config --add remote.origin.fetch +refs/heads/main:refs/remotes/single; mainwt
+expect ok "fetch refspecs to refs/remotes/* and refs/remotes/single: merge passes" 'PR 1 is merged' merge 1 "$HEADSHA"
+# The PR adds the file settings. Local main has an ignored file settings with other content.
+for rule in exclude gitignore; do
+  prfix; echo shipped > settings; git add settings; c "feat: settings"; pub; mainwt; M=$(git rev-parse main); O=$(rsha main)
+  echo local > ../mainwt/settings
+  if [ "$rule" = exclude ]; then echo settings >> .git/info/exclude; else echo settings > ../mainwt/.gitignore; fi
+  expect fail "an ignored local file ($rule): merge stops" 'local main cannot fast-forward' merge 1 "$HEADSHA"
+  check "the ignored file keeps its content ($rule)" test "$(cat ../mainwt/settings)" = local
+  check "local main unchanged (ignored file, $rule)" test "$(git rev-parse main)" = "$M"
+  check "origin main unchanged (ignored file, $rule)" test "$(rsha main)" = "$O"
+done
 prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
 expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
 check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"

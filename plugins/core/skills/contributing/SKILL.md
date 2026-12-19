@@ -419,7 +419,7 @@ Before it changes `main`, it checks the push settings that `push` also checks:
 
 The script supports these fetch refspecs:
 
-- a destination under `refs/remotes/`, for example the Git default `+refs/heads/*:refs/remotes/origin/*`
+- a destination of the form `refs/remotes/<ref>`, for example the Git default `+refs/heads/*:refs/remotes/origin/*` or `+refs/heads/main:refs/remotes/single`
 - a source and a destination in a fixed namespace other than `refs/heads/` and `refs/tags/`, for example `+refs/pull/*/head:refs/pull/*` or `+refs/notes/*:refs/notes/*`
 - a negative refspec or a refspec without a destination
 
@@ -428,8 +428,10 @@ For other refspecs, the script stops with "The script does not support this fetc
 If a setting is different, the command stops. Tell the owner.
 
 Local `main` must be an ancestor of the head.
-The command fast-forwards local `main` with `git merge --ff-only --no-squash <head>^{commit}`.
+The command fast-forwards local `main` with `git merge --ff-only --no-squash --no-overwrite-ignore <head>^{commit}`.
 The option `--no-squash` overrides `branch.main.mergeOptions`.
+The option `--no-overwrite-ignore` keeps an ignored local file. If the head adds a file with the same name, the fast-forward fails and the command stops.
+
 If local `main` is not the head after the fast-forward, the command stops before the push.
 If local `main` is already the head, for example after a rejected push, the command continues.
 
