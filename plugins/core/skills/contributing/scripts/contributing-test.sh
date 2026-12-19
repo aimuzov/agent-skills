@@ -161,19 +161,27 @@ check "the printed command pushes the checked commit" test "$(rsha feat/w)" = "$
 
 echo "== clean"
 # steps <autosquash|reword>: the SKILL.md steps before a push or a reword: clean, then the rebase.
+# The reword selects reword for the first commit and keeps its message.
 steps() {
   op clean >/dev/null 2>&1 || return 1
-  if [ "$1" = autosquash ]; then set -- --autosquash; else set --; fi
-  GIT_SEQUENCE_EDITOR=: git rebase -q -i "$@" --no-autostash --no-update-refs "$B"
+  if [ "$1" = autosquash ]; then
+    GIT_SEQUENCE_EDITOR=: git rebase -q -i --autosquash --no-autostash --no-update-refs "$B"
+  else
+    GIT_SEQUENCE_EDITOR='sed -i 1s/^pick/reword/' GIT_EDITOR=true git rebase -q -i --no-autostash --no-update-refs "$B"
+  fi
 }
-# envfix: the base has the rule .env and a tracked sample .env. The branch adds readme,
-# removes the sample and has a fixup! commit for readme. The worktree has a local .env.
+# envfix [<dir>]: the base has the rule .env and a tracked sample <dir>/.env. The branch adds readme,
+# removes the sample and has a fixup! commit for readme. The worktree has a local <dir>/.env.
 envfix() {
-  fixture; echo sample > .env; echo .env > .gitignore; git add -f .env .gitignore; c "base: env"; B=$(git rev-parse HEAD)
+  E=${1:+$1/}.env
+  fixture; mkdir -p "${1:-.}"; echo sample > "$E"; echo .env > .gitignore; git add -f "$E" .gitignore; c "base: env"; B=$(git rev-parse HEAD)
   git switch -q -c feat/env; echo one > readme; git add readme; c "feat: readme"
-  git rm -q .env; c "feat: remove the sample"; echo two > readme; git commit -qam "fixup! feat: readme"
-  echo local > .env; H=$(git rev-parse HEAD); I=$(git write-tree)
+  git rm -q "$E"; c "feat: remove the sample"; echo two > readme; git commit -qam "fixup! feat: readme"
+  mkdir -p "${1:-.}"; echo local > "$E"; H=$(git rev-parse HEAD); I=$(git write-tree)
 }
+# dirfix: envfix with secrets/.env and secrets/keep. The directory secrets has the mode 0300:
+# the test process can write and search it, but it cannot read the list of files.
+dirfix() { envfix secrets; echo keep > secrets/keep; chmod 0300 secrets; }
 # rsfix: the base has the file f and the rule f/. The branch adds readme and a fixup! commit.
 # The worktree removes f in the index and has an ignored directory f with two local files.
 rsfix() {
@@ -182,16 +190,23 @@ rsfix() {
   git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra; git config rebase.autoStash true
   H=$(git rev-parse HEAD); I=$(git write-tree)
 }
-for fix in envfix rsfix; do
+for fix in envfix rsfix dirfix; do
   for kind in autosquash reword; do
     $fix
+    if [ $fix = dirfix ] && { [ "$(id -u)" -eq 0 ] || ls secrets >/dev/null 2>&1; }; then
+      echo "SKIP $fix, $kind: the test process can read a directory with the mode 0300, for example as root"
+      chmod 0700 secrets; continue
+    fi
     expect fail "$fix, $kind: clean stops" 'Use a separate clean worktree' clean
     check "$fix, $kind: the steps stop before the rebase" eval "! steps $kind"
-    if [ $fix = envfix ]; then
-      check "$fix, $kind: .env keeps its content" test "$(cat .env)" = local
-    else
-      check "$fix, $kind: both local files keep their content" test "$(cat f/settings f/extra)" = "$(printf 'local\nextra')"
-    fi
+    case $fix in
+      envfix) check "$fix, $kind: .env keeps its content" test "$(cat .env)" = local ;;
+      rsfix) check "$fix, $kind: both local files keep their content" test "$(cat f/settings f/extra)" = "$(printf 'local\nextra')" ;;
+      dirfix)
+        check "$fix, $kind: clean shows the warning of Git" grep -q 'Permission denied' "$T/last"
+        check "$fix, $kind: both local files keep their content" test "$(cat secrets/.env secrets/keep)" = "$(printf 'local\nkeep')"
+        chmod 0700 secrets ;;
+    esac
     check "$fix, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
     check "$fix, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
     check "$fix, $kind: no stash" test -z "$(git stash list)"

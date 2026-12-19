@@ -31,6 +31,7 @@ In the commands below, `<skill>` is the directory of this skill.
 | command | needs | use |
 | --- | --- | --- |
 | `name`, `start`, `rename` | `sh`, Git | branch names |
+| `clean` | `sh`, Git | the worktree before either rebase |
 | `check <base>` | `sh`, Git, GnuPG with the public key of the owner, the checks of the project | each commit before a push |
 | `push <sha>` | `sh`, Git | the push of a work branch |
 | `verify`, `merge` | `sh`, Git, `gh`, GnuPG with the public key of the owner | a merge |
@@ -296,7 +297,8 @@ If Git reports any of them, stop.
 
 Run `sh <skill>/scripts/contributing.sh clean`.
 The command runs `git status --porcelain=v1 --untracked-files=all --ignored`.
-If Git fails or shows a change or a file, the command stops and shows the first lines.
+If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
+For example, Git can return 0 and write a warning about a directory that it cannot read.
 
 If the project has local files, rewrite the history in a separate clean worktree:
 

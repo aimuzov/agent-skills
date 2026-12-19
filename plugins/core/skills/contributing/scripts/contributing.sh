@@ -119,11 +119,12 @@ check_commits() (
 )
 
 # A rebase can delete untracked and ignored files. Stop if Git shows a change or a file.
+# Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
 cmd_clean() (
-    status=$(git status --porcelain=v1 --untracked-files=all --ignored) || die "cannot read the status of the worktree"
+    status=$(git status --porcelain=v1 --untracked-files=all --ignored 2>&1) || die "cannot read the status of the worktree"
     [ -z "$status" ] && exit 0
     printf '%s\n' "$status" | head -n 5 >&2
-    die "the worktree has local changes, untracked files or ignored files. Do not rebase here. Use a separate clean worktree."
+    die "git status shows local changes, untracked files, ignored files or a warning. Do not rebase here. Use a separate clean worktree."
 )
 
 # Check the commits of base..HEAD before a push. Print the push command for the checked SHA.
