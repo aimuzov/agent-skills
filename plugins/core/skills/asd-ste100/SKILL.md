@@ -7,7 +7,7 @@ description: Use this style for all text. Apply it to chat replies, documentatio
 
 Use this guide for all text that you write for the owner.
 It follows principles from ASD-STE100 Issue 9.
-For commit and pull request rules, see [core:commit-conventions](../commit-conventions/SKILL.md).
+For issue, branch, commit and pull request rules, see [core:contributing](../contributing/SKILL.md).
 The official dictionary is unavailable for redistribution.
 The word lists give guidance. They cannot verify compliance with the dictionary.
 

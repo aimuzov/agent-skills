@@ -4,7 +4,7 @@ Install selected [ECC](https://github.com/affaan-m/ECC) workflows and local skil
 
 | Plugin | Skills |
 | --- | --- |
-| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, commit-conventions, asd-ste100 |
+| core | search-first, tdd-workflow, verification-loop, e2e-testing, frontend-a11y, golang-testing, contributing, asd-ste100 |
 | server | python-testing, database-migrations, docker-patterns, api-design |
 
 ## Install after merge
@@ -101,7 +101,7 @@ The plugins contain Markdown skills and the Go source for `ste-lint`. There are 
   Check `scripts.test` and the project's runner separately.
 - **search-first** can use registry, GitHub or documentation access. Research agents and MCP tools are optional external capabilities. Search manually if unavailable.
 - **verification-loop**, **e2e-testing** and **frontend-a11y** rely on the project's build, lint, test and coverage tools where applicable. Playwright needs browsers and a running application. Accessibility examples target React and Next.js.
-- **commit-conventions** is local reference material for commits, PRs, merges and documentation. It needs no tools. A repository can have its own commit-msg hook or commitlint configuration. These checks take priority. If the repository includes commitlint, use that version for manual checks.
+- **contributing** is local reference material for issues, branches, commits, PRs, merges and documentation language. It needs no tools. A repository can have its own commit-msg hook or commitlint configuration. These checks take priority. If the repository includes commitlint, use that version for manual checks.
 - **asd-ste100** gives rules for English and Russian text. Its optional checker needs Go 1.26 or later to build. It checks English only.
 - **golang-testing** needs Go for execution. **python-testing** uses pytest and optional coverage tooling. **database-migrations** needs the chosen database and migration tool. **docker-patterns** assumes Docker and Compose for live examples. **api-design** is reference material.
 
@@ -124,8 +124,11 @@ Restore the previous Codex `enabled` value for `ecc@ecc` and run `claude plugin 
 
 ## Provenance and selective updates
 
-We maintain [commit-conventions](plugins/core/skills/commit-conventions/SKILL.md) here.
-We adapted it from `home/dot_agents/skills/commit-conventions/SKILL.md` in aimuzov/dotfiles-server for use across repositories.
+We maintain [contributing](plugins/core/skills/contributing/SKILL.md) here.
+We adapted its commit rules from `home/dot_agents/skills/commit-conventions/SKILL.md` in aimuzov/dotfiles-server for use across repositories.
+Its issue rules and templates come from the GitHub Editor draft standard in aimuzov/infra-handbook.
+In version 2.0.0 of core, `core:commit-conventions` became `core:contributing`.
+
 We also maintain [asd-ste100](plugins/core/skills/asd-ste100/SKILL.md) here.
 Exclude both local skills from the ECC checksums.
 If you change either skill, increase the version in both core manifests.
