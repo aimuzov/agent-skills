@@ -307,6 +307,14 @@ With `core.ignoreCase=true`, the first status can hide a local file next to a tr
 If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
 For example, Git can return 0 and write a warning about a directory that it cannot read.
 
+Before the status, the command reads the flags of the index with `git ls-files -v`.
+`git status` does not show changes to files with the flag assume-unchanged or skip-worktree.
+With `core.ignoreStat=true`, Git sets assume-unchanged itself.
+If Git marks a file as assume-unchanged or skip-worktree, the command stops.
+In a sparse checkout, skip-worktree files do not stop the command.
+
+The command does not change the flags. Tell the owner.
+
 If the project has local files, revert or rebase in a separate clean worktree:
 
 1. In the current worktree, run `git switch --detach`.
@@ -469,6 +477,9 @@ This includes staged changes and unstaged changes, for example a deleted file.
 The command runs `git status --porcelain=v1 --untracked-files=no` in the `main` worktree, as [Check the worktree](#check-the-worktree) describes.
 If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
 Untracked files and ignored files do not stop the command.
+
+If Git marks a file as assume-unchanged, the command stops before the fast-forward.
+The same rule applies to skip-worktree files outside a sparse checkout.
 
 The command fast-forwards local `main` with `git merge --ff-only --no-squash --no-autostash --no-overwrite-ignore <head>^{commit}`.
 The options override `branch.main.mergeOptions` and `merge.autoStash`.

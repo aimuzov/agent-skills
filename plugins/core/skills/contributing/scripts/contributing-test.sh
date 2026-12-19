@@ -248,6 +248,35 @@ for fix in revfile revdir; do
   cd ../a
   check "$fix, a separate clean worktree: the local data keeps its content" test "$(find .env -type f -exec cat {} +)" = "$L"
 done
+# statfix <on|off>: the base has config. The branch feat/st adds readme, then changes config.
+# core.ignoreStat=true before git worktree add ../w: Git marks config as assume-unchanged.
+# off: core.ignoreStat=false after git worktree add. The flag stays. ../w deletes config.
+statfix() {
+  fixture; echo base > config; git add config; c "base: config"; B0=$(git rev-parse HEAD)
+  git switch -q -c feat/st; echo one > readme; git add readme; c "feat: readme"; echo next > config; git commit -qam "feat: next"; C2=$(git rev-parse HEAD)
+  git switch -q --detach; git config core.ignoreStat true; git worktree add -q ../w feat/st
+  [ "$1" = on ] || git config core.ignoreStat false
+  cd ../w; rm config; FL=$(git ls-files -v); ST=$(git status --porcelain); H=$(git rev-parse HEAD); I=$(git write-tree)
+}
+for opt in on off; do
+  for kind in revert reword; do
+    statfix $opt
+    if [ $kind = revert ]; then B=$C2; else B=$B0; fi
+    check "ignoreStat $opt, $kind: Git marks config as assume-unchanged" grep -qx 'h config' <<<"$FL"
+    expect fail "ignoreStat $opt, $kind: clean stops" 'assume-unchanged or skip-worktree' clean
+    check "ignoreStat $opt, $kind: the steps stop before the $kind" eval "! steps $kind"
+    check "ignoreStat $opt, $kind: config stays absent" test ! -e config
+    check "ignoreStat $opt, $kind: the status is unchanged" test "$(git status --porcelain)" = "$ST"
+    check "ignoreStat $opt, $kind: the flags are unchanged" test "$(git ls-files -v)" = "$FL"
+    check "ignoreStat $opt, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
+    check "ignoreStat $opt, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
+  done
+done
+fixture; echo one > readme; git add readme; c "base: readme"; git update-index --skip-worktree readme; echo local > readme
+expect fail "skip-worktree: clean stops" 'assume-unchanged or skip-worktree' clean
+check "skip-worktree: the flag is unchanged" test "$(git ls-files -v readme)" = 'S readme'
+fixture; mkdir app other; echo 1 > app/f; echo 1 > other/g; git add app other; c "base: files"; git sparse-checkout set other
+expect ok "a sparse checkout: clean passes" '' clean
 fixture; git config core.worktree "$F/missing"
 expect fail "clean: Git cannot read the status" 'git status failed with code 128' clean
 check "clean: the report shows the output of Git" grep -q '^fatal: ' "$T/last"
@@ -494,6 +523,22 @@ check "the status shows the deletion" test "$ST" = ' D config'
 check "the index is unchanged (deletion)" test "$(git -C ../mainwt write-tree)" = "$I"
 check "local main unchanged (deletion)" test "$(git rev-parse main)" = "$M"
 check "origin main unchanged (deletion)" test "$(rsha main)" = "$O"
+# The same deletion with core.ignoreStat=true before git worktree add. off: false after it, the flag stays.
+for opt in on off; do
+  fixture; echo base > config; git add config; c "base: config"; git push -q origin main
+  git switch -q -c feat/pr; echo new > config; git commit -qam "feat: config"; pub
+  git config core.ignoreStat true; mainwt; [ $opt = on ] || git config core.ignoreStat false
+  rm ../mainwt/config; FL=$(git -C ../mainwt ls-files -v); ST=$(git -C ../mainwt status --porcelain)
+  M=$(git rev-parse main); O=$(rsha main); I=$(git -C ../mainwt write-tree)
+  check "ignoreStat $opt: Git marks config as assume-unchanged in the main worktree" grep -qx 'h config' <<<"$FL"
+  expect fail "ignoreStat $opt: merge stops" 'assume-unchanged or skip-worktree' merge 1 "$HEADSHA"
+  check "ignoreStat $opt: config stays absent" test ! -e ../mainwt/config
+  check "ignoreStat $opt: the status is unchanged" test "$(git -C ../mainwt status --porcelain)" = "$ST"
+  check "ignoreStat $opt: the flags are unchanged" test "$(git -C ../mainwt ls-files -v)" = "$FL"
+  check "ignoreStat $opt: the index is unchanged" test "$(git -C ../mainwt write-tree)" = "$I"
+  check "ignoreStat $opt: local main unchanged" test "$(git rev-parse main)" = "$M"
+  check "ignoreStat $opt: origin main unchanged" test "$(rsha main)" = "$O"
+done
 prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
 expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
 check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"

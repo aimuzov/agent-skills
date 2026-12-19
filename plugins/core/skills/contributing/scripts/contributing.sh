@@ -119,11 +119,21 @@ check_commits() (
 )
 
 # require_status <dir> <message> <status options>: stop with the message if git status in <dir> shows a line.
+# git status does not show changes to files with the flag assume-unchanged or skip-worktree.
+# Git sets assume-unchanged itself with core.ignoreStat=true. A sparse checkout sets skip-worktree on purpose.
 # Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
 # core.ignoreCase=true can hide a local file next to a tracked file with another case. The second status shows it.
 require_status() (
     dir=$1 message=$2
     shift 2
+    files=$(git -C "$dir" ls-files -v) || die "cannot list the files of the index. git ls-files failed with code $?."
+    flags='^[a-z] '
+    [ "$(git -C "$dir" config --bool core.sparseCheckout)" = true ] || flags='^([a-z]|S) '
+    hidden=$(printf '%s\n' "$files" | LC_ALL=C grep -E "$flags")
+    if [ -n "$hidden" ]; then
+        printf '%s\n' "$hidden" | head -n 5 >&2
+        die "Git marks files as assume-unchanged or skip-worktree, so git status can hide their changes. Stop. Tell the owner."
+    fi
     code=0
     status=$(git -C "$dir" status --porcelain=v1 "$@" 2>&1 &&
         git -C "$dir" -c core.ignoreCase=false status --porcelain=v1 "$@" 2>&1) || code=$?
