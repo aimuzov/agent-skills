@@ -41,8 +41,9 @@ In the commands below, `<skill>` is the directory of this skill.
 | 2 | a usage error |
 | 3 | `origin/main` is not an ancestor of the head. All other checks before this point passed. |
 
-The script never signs, rebases or force-pushes.
+The script never signs commits or pushes. It never rebases and never force-pushes.
 It sets `GIT_NO_REPLACE_OBJECTS=1`.
+It sets neutral output settings, for example `log.showSignature=false`, for the Git commands that it reads.
 It stops if the environment has `GIT_GRAFT_FILE`, if the repository has the file `info/grafts` or if the repository is shallow.
 
 ## Types
@@ -235,16 +236,24 @@ Before you use the base, make sure that `git merge-base --is-ancestor <base> HEA
 - Before you push the branch, run `sh <skill>/scripts/contributing.sh check <base>`.
   Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
   If the project has no checks, set it to `true`.
-  The script checks the owner signature of each commit.
-  Then it runs that command for each commit in a temporary worktree.
-- Before you push the branch, check each message. See [Check a message](#check-a-message).
+  If all checks pass, the script prints the checked SHA.
+  Push only this SHA, for example `git push origin <sha>:refs/heads/<branch>`.
+- Before you push the branch, check the final message of each commit in `<base>..HEAD`.
+  See [Check a message](#check-a-message).
 - Do not push `fixup!` commits.
 - Keep merge commits out of the PR branch.
 - To update the branch, use a rebase.
 
+The `check` command reads the SHA of `HEAD` once and makes one list of the commits in `<base>..<sha>`.
+It checks the owner signature of each commit in the list.
+Then it runs `CONTRIBUTING_CHECK` for each commit in a full temporary worktree.
+If the temporary worktree is partial, for example after a sparse checkout, the script stops.
+If `HEAD` moves during the checks, the script stops.
+
 A rebase, an autosquash or a reword makes new commits.
-Each new commit needs the signature of the owner.
-Only the owner, or an agent with the permission and the signing key of the owner, rewrites a branch.
+Each new commit needs the signature of the owner key.
+Only the owner rewrites a branch and signs the new commits.
+An agent can do this only if the owner lets it use the owner key.
 After the owner publishes the new commits, the new head needs a new review.
 
 ### Good messages
@@ -281,8 +290,11 @@ fix: y                                  # AI attribution in the body:
 
 ### Check a message
 
-If the repository has a commit-msg hook, the hook checks each commit.
-If commitlint is in the dependencies of the repository, you can check the messages of the branch manually:
+A rebase, an autosquash or a reword can skip the commit-msg hook.
+Check each final message before you push.
+To show the final messages, run `git log --reverse --format='%H%n%B' <base>..HEAD`.
+
+If commitlint is in the dependencies of the repository, check the messages of the branch with it:
 
 ```sh
 printf '%s\n' 'feat(x): add y' | npx --no-install commitlint
@@ -290,7 +302,8 @@ npx --no-install commitlint --from <base> --to HEAD
 ```
 
 If the repository uses a different package manager, use it instead of `npx`.
-If the repository has no checks, compare each message with the rules above.
+If the repository has no commitlint, compare each final message with the rules above.
+Do this also if the repository has a commit-msg hook.
 
 To correct the last commit, run `git commit --amend`.
 To correct an earlier commit, run `git rebase -i --no-update-refs <base>`. Select `reword` for that commit.
@@ -330,21 +343,37 @@ Only the owner changes this value in the script.
 3. If the script returns 0, run `sh <skill>/scripts/contributing.sh merge <pr-number> <head>`.
 4. If a command returns another code, stop. Tell the owner the output.
 
-Code 3 does not show a reason or a time.
-The owner decides about a rebase. Only the owner signs the new commits.
+Code 3 means that `origin/main` is not an ancestor of the head.
+It does not explain how the histories diverged.
+The owner decides about a rebase.
+The rules of [Prepare a branch](#prepare-a-branch) apply to the new commits.
 After a rebase, the new head needs a new review.
 
 `verify` does not push and does not change local branches.
-It fetches `main` and the PR branch into `refs/remotes/origin` and runs the project checks in temporary worktrees.
+It fetches from the fetch URL of `origin` with an empty refmap.
+Only `refs/remotes/origin/main` and `refs/remotes/origin/<branch>` change.
+The fetch refspecs of the remote do not apply.
+It runs the project checks in temporary worktrees.
 It checks these items:
 
 - On GitHub, the PR is in the repository of `origin`, is open, has the base `main` and has the head.
 - `origin` has one fetch URL and one push URL. Both point to the repository of the PR.
-- `main` and the PR branch on `origin`, from a fetch with full refspecs. The PR branch must be at the head.
+- `main` and the PR branch on `origin`. The PR branch must be at the head.
 - No merge commits in the PR and a valid signature of the owner on each commit.
 - `origin/main` is an ancestor of the head.
-- `CONTRIBUTING_CHECK` passes on each commit.
+- `CONTRIBUTING_CHECK` passes on each commit in a full temporary worktree.
+  The signature check and the project checks use the same list of commits.
 - After the project checks, GitHub and `origin` show the same data again.
+
+The script accepts only these forms of a URL:
+
+- `https://github.com/<owner>/<name>`
+- `ssh://git@github.com/<owner>/<name>`
+- `git@github.com:<owner>/<name>`
+
+Each form can end with `.git`.
+The script rejects all other URLs, for example a URL with a user name and a password.
+Its messages do not show the URLs.
 
 `merge` uses the worktree of `main`.
 If `main` is not in a worktree, run `git worktree add <path> main`.
@@ -354,18 +383,29 @@ Do not use this worktree or the repository for other work during the merge.
 The command runs `verify` again.
 Local `main` must be an ancestor of the head.
 The command checks that the worktree is on `main` and fast-forwards local `main` to the head.
-It pushes the head SHA with a plain push, without force and without tags:
-`git push --no-follow-tags origin <head>:refs/heads/main`.
-If any check fails, it stops before the push.
 
-If the push fails, the command shows the SHA of `main` on `origin` and the local SHA.
+It pushes the head SHA to the push URL that `verify` checked.
+It uses a plain push without force, tags or a push certificate:
+`git push --no-follow-tags --no-signed <push-url> <head>^{commit}:refs/heads/main`.
+The expression `<head>^{commit}` names the commit, so a tag or a branch with the name of the SHA has no effect.
+The push refspecs of the remote do not apply.
+If any check fails, the command stops before the push.
+
+If the push fails, the command reads `main` on `origin` and stops.
+It shows the SHA of `main` on `origin` and the local SHA.
 `main` on `origin` can already have the head, for example after an error of the connection.
 Compare both SHAs before you run `merge` again.
 Do not reset the changes of other people.
 
-After the push, the command reads `main` on `origin` and the state of the PR on GitHub.
-It returns 0 only if `main` on `origin` is the head and GitHub shows the PR as merged.
-Otherwise, it shows what it found. Unknown means that the command could not read the value.
+If the push succeeds, the command reads `main` on `origin`.
+If `main` on `origin` is not the head, the command stops and shows the SHA. It does not read the PR.
+If the push succeeds and `main` on `origin` matches the head, the script reads the PR state.
+It returns 0 only if GitHub shows the PR as merged.
+Otherwise, it shows the state.
+
+`unknown` means that the command could not read the value.
+Then the command does not know the result of the push.
+Check `main` on `origin` and the PR manually with `git ls-remote origin refs/heads/main` and `gh pr view <pr-number> --json state`.
 
 The checks and the push are separate steps.
 Another person can push to `origin` between them.

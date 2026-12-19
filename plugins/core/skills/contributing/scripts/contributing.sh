@@ -17,6 +17,15 @@ set -u
 GIT_NO_REPLACE_OBJECTS=1
 export GIT_NO_REPLACE_OBJECTS
 
+# Use a neutral output for the Git commands that the script reads.
+# Add the settings after the settings of the caller.
+n=${GIT_CONFIG_COUNT:-0}
+for setting in log.showSignature=false color.ui=false; do
+    export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
+    n=$((n + 1))
+done
+export GIT_CONFIG_COUNT="$n"
+
 # The primary key fingerprint of the owner.
 owner_key=BCA4500430870F7F8ACCD79D232B0FB88E7805FD
 types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
@@ -82,12 +91,17 @@ remote_state() (
     esac
 )
 
-# Check the owner signature of each commit of base..tip.
-check_signatures() (
-    commits=$(git rev-list --reverse "$1..$2") || die "cannot list the commits of $1..$2"
+# Print the commits of base..tip, oldest first. Stop if the list is empty.
+commit_list() (
+    commits=$(git rev-list --reverse "$1^{commit}..$2^{commit}") || die "cannot list the commits of $1..$2"
     [ -n "$commits" ] || die "$2 has no commits after $1"
-    for commit in $commits; do
-        sig=$(git log -1 --format='%G?:%GP' "$commit") || die "cannot read the signature of $commit"
+    printf '%s\n' "$commits"
+)
+
+# Check the owner signature of each commit in the list.
+check_signatures() (
+    for commit in $1; do
+        sig=$(git log -1 --format='%G?:%GP' "$commit^{commit}") || die "cannot read the signature of $commit"
         case $sig in
             "G:$owner_key" | "U:$owner_key") echo "$commit: signed by $owner_key" ;;
             *) die "$commit: no valid signature of $owner_key ($sig)" ;;
@@ -95,15 +109,18 @@ check_signatures() (
     done
 )
 
-# Run CONTRIBUTING_CHECK in a temporary worktree for each commit of base..tip.
+# Run CONTRIBUTING_CHECK in a full temporary worktree for each commit in the list.
 check_commits() (
     [ -n "${CONTRIBUTING_CHECK:-}" ] ||
         die "set CONTRIBUTING_CHECK to the check command of the project, or to true if it has no checks"
-    commits=$(git rev-list --reverse "$1..$2") || die "cannot list the commits of $1..$2"
-    [ -n "$commits" ] || die "$2 has no commits after $1"
     tmp=$(mktemp -d) || die "cannot make a temporary directory"
-    for commit in $commits; do
-        git worktree add --quiet --detach "$tmp/tree" "$commit" || die "cannot check out $commit"
+    for commit in $1; do
+        git worktree add --quiet --detach "$tmp/tree" "$commit^{commit}" || die "cannot check out $commit"
+        files=$(git -C "$tmp/tree" ls-files -t) || die "cannot list the files of $commit"
+        if printf '%s\n' "$files" | grep -q '^S '; then
+            git worktree remove --force "$tmp/tree"
+            die "the checkout of $commit is partial (sparse checkout or skip-worktree). Disable it and run again."
+        fi
         code=0
         (cd "$tmp/tree" && sh -c "$CONTRIBUTING_CHECK") || code=$?
         git worktree remove --force "$tmp/tree" || die "cannot remove $tmp/tree"
@@ -111,6 +128,19 @@ check_commits() (
         echo "$commit: project check passed"
     done
     rmdir "$tmp"
+)
+
+# Check the commits of base..HEAD before a push. Print the checked SHA.
+cmd_check() (
+    check_graph || exit 1
+    base=$(git rev-parse --verify --quiet "$1^{commit}") || die "$1 is not a commit"
+    tip=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
+    commits=$(commit_list "$base" "$tip") || exit 1
+    check_signatures "$commits" || exit 1
+    check_commits "$commits" || exit 1
+    now=$(git rev-parse --verify --quiet 'HEAD^{commit}') || die "cannot read HEAD"
+    [ "$now" = "$tip" ] || die "HEAD moved from $tip to $now during the checks"
+    echo "checked $tip. Push this SHA."
 )
 
 cmd_rename() (
@@ -131,12 +161,20 @@ cmd_rename() (
     git branch -m "$old" "$new" || die "git branch -m failed"
 )
 
-# Print the URL path of a GitHub repository: owner/name.
+# Print owner/name for a GitHub URL of a known form, or nothing.
 repo_path() (
-    path=${1#*github.com[:/]}
+    case $1 in
+        https://github.com/*) path=${1#https://github.com/} ;;
+        ssh://git@github.com/*) path=${1#ssh://git@github.com/} ;;
+        git@github.com:*) path=${1#git@github.com:} ;;
+        *) exit 0 ;;
+    esac
     path=${path%/}
     path=${path%.git}
-    printf '%s\n' "$path"
+    case $path in
+        */*/* | /* | */ | *[!A-Za-z0-9._/-]*) ;;
+        */*) printf '%s\n' "$path" ;;
+    esac
 )
 
 # Check the PR on GitHub and the URLs of origin. Fetch main and the PR branch.
@@ -152,23 +190,25 @@ remote_check() (
 $info
 EOF
     repo=$(repo_path "${url%/pull/*}")
-    fetch_urls=$(git remote get-url --all origin) || die "cannot read the URLs of origin"
-    push_urls=$(git remote get-url --push --all origin) || die "cannot read the push URLs of origin"
-    for urls in "$fetch_urls" "$push_urls"; do
-        [ "$(printf '%s\n' "$urls" | wc -l)" -eq 1 ] || die "origin has more than one URL. Stop. Tell the owner."
-        [ "$(repo_path "$urls")" = "$repo" ] || die "origin URL $urls is not the repository of PR $number"
+    [ -n "$repo" ] || die "GitHub gives an unknown URL for PR $number"
+    fetch_url=$(git remote get-url --all origin) || die "cannot read the URLs of origin"
+    push_url=$(git remote get-url --push --all origin) || die "cannot read the push URLs of origin"
+    for u in "$fetch_url" "$push_url"; do
+        [ "$(printf '%s\n' "$u" | wc -l)" -eq 1 ] || die "origin has more than one URL. Stop. Tell the owner."
+        [ "$(repo_path "$u")" = "$repo" ] || die "a URL of origin is not a GitHub URL of $repo. Stop. Tell the owner."
     done
     [ "$state" = OPEN ] || die "PR $number is $state, not OPEN"
     [ "$base_name" = main ] || die "PR $number has the base $base_name, not main"
     [ "$cross" = false ] || die "PR $number comes from a fork"
     [ "$gh_head" = "$head" ] || die "GitHub shows the head $gh_head, not $head"
-    git fetch --quiet --no-tags origin \
+    # Fetch from the URL with an empty refmap: only the two refs below change.
+    git fetch --quiet --no-tags --refmap= "$fetch_url" \
         "+refs/heads/main:refs/remotes/origin/main" \
         "+refs/heads/$pr:refs/remotes/origin/$pr" || die "cannot fetch main and $pr from origin"
     base=$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}') || die "origin has no main"
     remote_head=$(git rev-parse --verify --quiet "refs/remotes/origin/$pr^{commit}") || die "origin has no $pr"
     [ "$remote_head" = "$head" ] || die "origin/$pr is $remote_head, not $head"
-    printf '%s %s\n' "$base" "$pr"
+    printf '%s %s %s\n' "$base" "$pr" "$push_url"
 )
 
 cmd_verify() (
@@ -176,23 +216,25 @@ cmd_verify() (
     check_graph || exit 1
     first=$(remote_check "$number" "$head") || exit 1
     base=${first%% *}
-    fork=$(git merge-base "$base" "$head") || die "$base and $head have no merge base"
-    merges=$(git rev-list --min-parents=2 "$fork..$head") || die "cannot list the commits of $fork..$head"
+    fork=$(git merge-base "$base^{commit}" "$head^{commit}") || die "$base and $head have no merge base"
+    merges=$(git rev-list --min-parents=2 "$fork^{commit}..$head^{commit}") || die "cannot list the commits of $fork..$head"
     [ -z "$merges" ] || die "the PR has merge commits: $merges"
-    check_signatures "$fork" "$head" || exit 1
+    commits=$(commit_list "$fork" "$head") || exit 1
+    check_signatures "$commits" || exit 1
     if [ "$fork" != "$base" ]; then
         echo "contributing: origin/main $base is not an ancestor of $head. Stop. Tell the owner." >&2
         exit 3
     fi
-    check_commits "$base" "$head" || exit 1
+    check_commits "$commits" || exit 1
     # The project checks can take long. Read GitHub and origin again.
     again=$(remote_check "$number" "$head") || exit 1
-    [ "$again" = "$first" ] || die "origin changed during the checks: main and branch were $first, now $again"
+    [ "$again" = "$first" ] || die "origin changed during the checks: main and branch were ${first% *}, now ${again% *}"
+    echo "push-url=${first##* }"
 )
 
-# Print the SHA of main on origin, "absent" or "unknown".
+# Print the SHA of main at the URL, "absent" or "unknown".
 origin_main() (
-    refs=$(git ls-remote origin refs/heads/main) || { echo unknown; exit 0; }
+    refs=$(git ls-remote "$1" refs/heads/main) || { echo unknown; exit 0; }
     sha=$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/main" { print $1 }')
     echo "${sha:-absent}"
 )
@@ -206,20 +248,22 @@ cmd_merge() (
     out=$(mktemp) || die "cannot make a temporary file"
     code=0
     cmd_verify "$number" "$head" >"$out" || code=$?
-    cat "$out"
+    grep -v '^push-url=' "$out"
+    [ "$code" -eq 0 ] || { rm -f "$out"; exit "$code"; }
+    url=$(sed -n 's/^push-url=//p' "$out")
     rm -f "$out"
-    [ "$code" -eq 0 ] || exit "$code"
     main=$(git rev-parse --verify refs/heads/main) || die "cannot read main"
-    git merge-base --is-ancestor "$main" "$head" || die "local main $main is not an ancestor of $head"
+    git merge-base --is-ancestor "$main^{commit}" "$head^{commit}" || die "local main $main is not an ancestor of $head"
     ref=$(git -C "$dir" symbolic-ref --quiet HEAD) || die "the worktree $dir is not on a branch now"
     [ "$ref" = refs/heads/main ] || die "the worktree $dir is on $ref now, not on main"
-    git -C "$dir" merge --quiet --ff-only "$head" || die "local main cannot move to $head"
+    git -C "$dir" merge --quiet --ff-only "$head^{commit}" || die "local main cannot move to $head"
     main=$(git rev-parse --verify refs/heads/main) || die "cannot read main"
     [ "$main" = "$head" ] || die "local main is $main, not $head"
-    git push --quiet --no-follow-tags origin "$head:refs/heads/main" ||
-        die "the push of $head to main failed. origin main is $(origin_main). Local main is $head." \
+    # Push to the checked URL: no remote settings and no tracking refs apply.
+    git push --quiet --no-follow-tags --no-signed "$url" "$head^{commit}:refs/heads/main" ||
+        die "the push of $head to main failed. origin main is $(origin_main "$url"). Local main is $head." \
             "Compare them before you run merge again. Do not reset the changes of other people."
-    now=$(origin_main)
+    now=$(origin_main "$url")
     [ "$now" = "$head" ] || die "the push of $head to main passed, but origin main is $now now"
     for _ in 1 2 3; do
         state=$(gh pr view "$number" --json state --jq .state) || state=unknown
@@ -238,7 +282,7 @@ case $command:$# in
     name:1) check_name "$1" || die "$1 does not have the format <type>/[<number>-]<one to five words>" ;;
     start:0) branch=$(current_branch) || exit 1; start_sha "$branch" ;;
     rename:2) cmd_rename "$1" "$2" ;;
-    check:1) check_graph && check_signatures "$1" HEAD && check_commits "$1" HEAD ;;
+    check:1) cmd_check "$1" ;;
     verify:2 | merge:2)
         case $1 in '' | *[!0-9]*) die "$1 is not a PR number" ;; esac
         is_sha "$2" || die "$2 is not a full SHA"

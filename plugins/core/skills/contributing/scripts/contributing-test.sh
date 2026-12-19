@@ -3,6 +3,7 @@
 # Needs Git and GnuPG. Makes all repositories and keys in a temporary directory.
 # A copy of the script uses a test key in place of the owner key.
 # A stub replaces gh. A Git wrapper adds failures and hooks.
+# A fake SSH command serves git@github.com:test/repo.git from a local bare repository.
 # Usage: bash contributing-test.sh
 # The cd function below stops the test if cd fails.
 # shellcheck disable=SC2164
@@ -47,7 +48,19 @@ cat > "$T/wrap/gh" <<W
 case "\$*" in *'--jq .state'*) cat "$T/gh-state" 2>/dev/null || echo MERGED; exit 0 ;; esac
 [ -f "$T/gh-pr" ] && cat "$T/gh-pr"
 W
-chmod +x "$T/wrap/git" "$T/wrap/gh"
+# The fake SSH command runs the Git command on <root>/<path>. The file $T/ghroot holds the root.
+mkdir -p "$T/ssh"
+cat > "$T/ssh/ssh" <<W
+#!/bin/sh
+for a in "\$@"; do last=\$a; done
+cmd=\${last%% *}
+path=\${last#* }
+path=\${path#\'}; path=\${path%\'}; path=\${path#/}
+exec "\$cmd" "\$(cat "$T/ghroot")/\$path"
+W
+chmod +x "$T/wrap/git" "$T/wrap/gh" "$T/ssh/ssh"
+export GIT_SSH_COMMAND="$T/ssh/ssh"
+GH=git@github.com:test/repo.git
 
 op() { PATH="$T/wrap:$PATH" sh "$SCRIPT" "$@"; }
 
@@ -70,16 +83,17 @@ c() { git commit -q --allow-empty -m "$1"; }
 cu() { git -c commit.gpgSign=false commit -q --allow-empty -m "$1"; }
 co() { git -c user.signingKey="$OTHER!" commit -q --allow-empty -m "$1"; }
 # ghpr <state> <base> <branch> <head> [<url>]: the PR that the gh stub shows.
-ghpr() { printf '%s\t%s\t%s\t%s\t%s\tfalse\n' "${5:-$F/remote.git/pull/1}" "$1" "$2" "$3" "$4" > "$T/gh-pr"; }
+ghpr() { printf '%s\t%s\t%s\t%s\t%s\tfalse\n' "${5:-https://github.com/test/repo/pull/1}" "$1" "$2" "$3" "$4" > "$T/gh-pr"; }
 pub() { git push -q origin feat/pr; HEADSHA=$(git rev-parse HEAD); ghpr OPEN main feat/pr "$HEADSHA"; }
 
 N=0
-# fixture: bare remote with a signed main, clone a (cwd), clone b.
+# fixture: bare remote with a signed main, clone a (cwd) from $GH, clone b.
+# remote.git is a link to the bare repository that the fake SSH command serves.
 fixture() {
   rm -f "$T"/hook-* "$T/gh-pr" "$T/gh-state" "$T/once"
-  N=$((N+1)); F="$T/f$N"; mkdir -p "$F"; cd "$F"
-  git init -q --bare remote.git
-  git clone -q remote.git a 2>/dev/null; cd a; c init; git push -q origin main
+  N=$((N+1)); F="$T/f$N"; mkdir -p "$F/gh/test"; cd "$F"; echo "$F/gh" > "$T/ghroot"
+  git init -q --bare gh/test/repo.git; ln -s gh/test/repo.git remote.git
+  git clone -q "$GH" a 2>/dev/null; cd a; c init; git push -q origin main
   git clone -q "$F/remote.git" "$F/b" 2>/dev/null
 }
 # prfix: PR 1 from feat/pr with two signed commits on origin. Sets HEADSHA.
@@ -141,8 +155,32 @@ fixture; base=$(git rev-parse HEAD); git switch -q -c feat/u; cu "feat: unsigned
 expect fail "check finds an unsigned commit" 'no valid signature' check "$base"
 fixture; base=$(git rev-parse HEAD); git switch -q -c feat/g; c "feat: one"
 GIT_GRAFT_FILE=/dev/null expect fail "GIT_GRAFT_FILE is set" 'GIT_GRAFT_FILE is set' check "$base"
+fixture; base=$(git rev-parse HEAD); git switch -q -c feat/late; c "feat: one"
+CONTRIBUTING_CHECK=$(once "cd '$F/a' && git commit -q --allow-empty -m 'feat: late'") expect fail "a commit on HEAD during the checks" 'HEAD moved from' check "$base"
+fixture; base=$(git rev-parse HEAD); git switch -q -c feat/sparse; mkdir app other; echo 1 > app/f; echo 1 > other/g; git add app other; c "feat: files"
+git sparse-checkout set other
+expect fail "sparse checkout" 'is partial' check "$base"
+fixture; base=$(git rev-parse HEAD); git switch -q -c feat/showsig; c "feat: one"; git config log.showSignature true
+expect ok "log.showSignature in the user settings" 'Push this SHA' check "$base"
 
 echo "== verify"
+prfix; git config log.showSignature true; git config color.ui always
+expect ok "log.showSignature and color.ui in the user settings" '' verify 1 "$HEADSHA"
+NOT='is not a GitHub URL of test/repo'
+prfix; git remote set-url origin https://evil.example/x/github.com/test/repo
+expect fail "URL with a prefix before github.com" "$NOT" verify 1 "$HEADSHA"
+prfix; git remote set-url --push origin https://github.com.evil.example/test/repo
+expect fail "push URL on another host" "$NOT" verify 1 "$HEADSHA"
+prfix; git remote set-url --push origin git@github.com:test/repo/extra.git
+expect fail "push URL with three path segments" "$NOT" verify 1 "$HEADSHA"
+prfix; git remote set-url --push origin https://user:secret@github.com/test/repo
+expect fail "push URL with credentials" "$NOT" verify 1 "$HEADSHA"
+check "the message does not show the credentials" sh -c "! grep -q secret '$T/last'"
+prfix; git remote set-url origin ssh://git@github.com/test/repo.git; git remote set-url --push origin https://github.com/test/repo.git
+expect ok "ssh:// fetch URL and https:// push URL" '' verify 1 "$HEADSHA"
+prfix; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/feat/pr:refs/heads/save
+expect ok "a fetch refspec to the branch save" '' verify 1 "$HEADSHA"
+check "save keeps its SHA after verify" test "$(git rev-parse save)" = "$S"
 prfix; expect ok "signed head" '' verify 1 "$HEADSHA"
 prfix; other_push other
 expect fail "other clone pushed to the PR" "origin/feat/pr is" verify 1 "$HEADSHA"
@@ -179,16 +217,16 @@ expect fail "PR base is not main" 'has the base dev' verify 1 "$HEADSHA"
 prfix; ghpr OPEN main feat/pr "$(git rev-parse HEAD~1)"
 expect fail "GitHub shows another head" 'GitHub shows the head' verify 1 "$HEADSHA"
 prfix; ghpr OPEN main feat/pr "$HEADSHA" "https://github.com/someone/else/pull/1"
-expect fail "PR in another repository" 'is not the repository of PR 1' verify 1 "$HEADSHA"
+expect fail "PR in another repository" 'is not a GitHub URL of someone/else' verify 1 "$HEADSHA"
 prfix; rm -f "$T/gh-pr"
 expect fail "gh fails" 'gh cannot read PR 1' verify 1 "$HEADSHA"
 prfix; CONTRIBUTING_CHECK=false expect fail "project check fails" 'project check failed' verify 1 "$HEADSHA"
-prfix; git init -q --bare ../second.git; git remote set-url --push origin "$F/second.git"
-expect fail "push URL to another repository" 'is not the repository of PR 1' verify 1 "$HEADSHA"
-prfix; git remote set-url --add --push origin "$F/remote.git"; git remote set-url --add --push origin "$F/remote.git"
+prfix; git remote set-url --push origin git@github.com:test/other.git
+expect fail "push URL to another repository" 'is not a GitHub URL of test/repo' verify 1 "$HEADSHA"
+prfix; git remote set-url --add --push origin "$GH"; git remote set-url --add --push origin "$GH"
 expect fail "two push URLs" 'more than one URL' verify 1 "$HEADSHA"
 prfix; CONTRIBUTING_CHECK=$(once "cd '$F/b' && git push -q origin --delete feat/pr") expect fail "PR branch deleted during the project checks" 'cannot fetch main and feat/pr' verify 1 "$HEADSHA"
-prfix; CONTRIBUTING_CHECK=$(once "printf '%s\tCLOSED\tmain\tfeat/pr\t%s\tfalse\n' '$F/remote.git/pull/1' '$HEADSHA' > '$T/gh-pr'") expect fail "PR closed during the project checks" 'is CLOSED, not OPEN' verify 1 "$HEADSHA"
+prfix; CONTRIBUTING_CHECK=$(once "printf '%s\tCLOSED\tmain\tfeat/pr\t%s\tfalse\n' 'https://github.com/test/repo/pull/1' '$HEADSHA' > '$T/gh-pr'") expect fail "PR closed during the project checks" 'is CLOSED, not OPEN' verify 1 "$HEADSHA"
 prfix; CONTRIBUTING_CHECK=$(once "cd '$F/b' && git fetch -q && git push -q origin '$HEADSHA~1:refs/heads/main'") expect fail "origin main moves to a PR commit during the project checks" 'origin changed during the checks' verify 1 "$HEADSHA"
 
 echo "== merge"
@@ -224,8 +262,7 @@ prfix; mainwt; echo "cd '$F/b'; git fetch -q; git switch -q main; git commit -q 
 expect fail "origin main moves before the push: plain push fails" 'the push of' merge 1 "$HEADSHA"
 check "origin main keeps the race commit" test "$(git -C "$F/remote.git" log -1 --format=%s main)" = "base: race"
 check "the report names the SHA of origin main" grep -q "origin main is $(rsha main)" "$T/last"
-prfix; mainwt; echo "cd '$F/a'; git remote set-url origin '$F/missing.git'" > "$T/hook-ls-remote"
-expect fail "origin cannot be read after the push: report" 'origin main is unknown now' merge 1 "$HEADSHA"
+prfix; mainwt; FAIL_GIT=ls-remote expect fail "origin cannot be read after the push: report" 'origin main is unknown now' merge 1 "$HEADSHA"
 prfix; advance_main race; (cd "$F/b"; git fetch -q; git switch -q -c fake origin/main; git commit -q --allow-empty -m "feat: fake"); git fetch -q "$F/b" fake
 git replace "$HEADSHA" FETCH_HEAD; mainwt
 expect 3 "replace object makes a diverging head look current: merge stops" 'is not an ancestor' merge 1 "$HEADSHA"
@@ -246,6 +283,22 @@ prfix; mainwt; printf '#!/bin/sh\nexit 1\n' > "$F/remote.git/hooks/pre-receive";
 expect fail "the server rejects the push: report" 'Do not reset the changes of other people' merge 1 "$HEADSHA"
 rm "$F/remote.git/hooks/pre-receive"
 expect ok "merge again after the server accepts" 'PR 1 is merged' merge 1 "$HEADSHA"
+prfix; cu "feat: unsigned"; U=$(git rev-parse HEAD); git reset -q --hard HEAD~1; git tag "$HEADSHA" "$U"; mainwt
+expect ok "a tag with the name of the head SHA" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "origin main is the checked head (tag)" test "$(rsha main)" = "$HEADSHA"
+prfix; cu "feat: unsigned"; U=$(git rev-parse HEAD); git reset -q --hard HEAD~1; git branch "$HEADSHA" "$U"; mainwt
+expect ok "a branch with the name of the head SHA" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "origin main is the checked head (branch)" test "$(rsha main)" = "$HEADSHA"
+prfix; git branch save main; S=$(git rev-parse save); git config --add remote.origin.fetch +refs/heads/feat/pr:refs/heads/save
+git config --add remote.origin.push +refs/heads/save:refs/heads/save; mainwt
+expect ok "fetch and push refspecs to the branch save" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "save keeps its SHA after the merge" test "$(git rev-parse save)" = "$S"
+check "origin has no branch save" test -z "$(rsha save)"
+prfix; git config push.gpgSign true; git -C "$F/remote.git" config receive.certNonceSeed seed
+# shellcheck disable=SC2016 # The hook expands $GIT_PUSH_CERT.
+printf '#!/bin/sh\necho "${GIT_PUSH_CERT:-none}" > "%s/cert"\n' "$F" > "$F/remote.git/hooks/pre-receive"; chmod +x "$F/remote.git/hooks/pre-receive"; mainwt
+expect ok "push.gpgSign and a server that accepts push certificates" 'PR 1 is merged' merge 1 "$HEADSHA"
+check "the push has no push certificate" grep -qx none "$F/cert"
 
 echo "passed=$pass failed=$failn"
 [ "$failn" -eq 0 ]
