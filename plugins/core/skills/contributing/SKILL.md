@@ -250,13 +250,14 @@ Keep merge commits and `fixup!` commits out of the PR branch.
 To update the branch, use a rebase.
 Before each push of the branch, do these steps in this sequence:
 
-1. Run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-update-refs <base>`.
-2. Check the final message of each commit in `<base>..HEAD`.
+1. Check the worktree. See [Check the worktree before a rebase](#check-the-worktree-before-a-rebase).
+2. Run `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash --no-autostash --no-update-refs <base>`.
+3. Check the final message of each commit in `<base>..HEAD`.
    See [Check a message](#check-a-message).
-3. Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
+4. Set `CONTRIBUTING_CHECK` to the check command of the project, for example `make test`.
    If the project has no checks, set it to `true`.
-4. Run `sh <skill>/scripts/contributing.sh check <base>`.
-5. If the script returns 0, run the push command that it prints:
+5. Run `sh <skill>/scripts/contributing.sh check <base>`.
+6. If the script returns 0, run the push command that it prints:
    `sh <skill>/scripts/contributing.sh push <sha>`.
 
 The `check` command makes one list of the commits in `<base>..HEAD`.
@@ -285,6 +286,29 @@ Each new commit needs the signature of the owner key.
 Only the owner rewrites a branch and signs the new commits.
 An agent can do this only if the owner lets it use the owner key.
 After the owner publishes the new commits, the new head needs a new review.
+
+### Check the worktree before a rebase
+
+A rebase can delete local files that Git does not track, for example `.env`.
+This can occur with a clean index and the default settings of Git.
+Before either rebase, check for staged changes, unstaged changes, untracked files and ignored files.
+If Git reports any of them, stop.
+
+Run `sh <skill>/scripts/contributing.sh clean`.
+The command runs `git status --porcelain=v1 --untracked-files=all --ignored`.
+If Git fails or shows a change or a file, the command stops and shows the first lines.
+
+If the project has local files, rewrite the history in a separate clean worktree:
+
+1. In the current worktree, run `git switch --detach`.
+   The files of the worktree do not change.
+2. Run `git worktree add <path> <branch>`.
+3. Do the steps in `<path>`. Do not copy local files into `<path>`.
+4. Continue the work on the branch in `<path>`.
+
+Each rebase command has the option `--no-autostash`.
+The option overrides `rebase.autoStash`.
+Use `--no-autostash` to prevent Git from moving local changes into a stash.
 
 ### Good messages
 
@@ -336,7 +360,9 @@ If the repository has no commitlint, compare each final message with the rules a
 Do this also if the repository has a commit-msg hook.
 
 To correct the last commit, run `git commit --amend`.
-To correct an earlier commit, run `git rebase -i --no-update-refs <base>`. Select `reword` for that commit.
+To correct an earlier commit, first check the worktree.
+See [Check the worktree before a rebase](#check-the-worktree-before-a-rebase).
+Then run `git rebase -i --no-autostash --no-update-refs <base>`. Select `reword` for that commit.
 
 ## Pull request
 
@@ -434,7 +460,9 @@ The options override `branch.main.mergeOptions` and `merge.autoStash`.
 Use `--no-squash` to prevent a squash.
 Use `--no-autostash` to prevent Git from moving local changes into a stash.
 Use `--no-overwrite-ignore` to protect ignored files during the fast-forward.
-If the fast-forward needs to change a local file, it fails and the command stops.
+
+If the fast-forward would overwrite local edits, Git stops.
+Then the command stops.
 
 If local `main` is not the head after the fast-forward, the command stops before the push.
 If local `main` is already the head, for example after a rejected push, the command continues.

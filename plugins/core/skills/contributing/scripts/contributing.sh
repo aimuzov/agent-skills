@@ -4,6 +4,7 @@
 #   contributing.sh name [<branch>]           check a branch name (default: the current branch)
 #   contributing.sh start                     print the start SHA of the current branch
 #   contributing.sh rename <old> <new>        rename a new local branch
+#   contributing.sh clean                     check that the worktree is clean before a rebase
 #   contributing.sh check <base>              check the signatures and run CONTRIBUTING_CHECK on <base>..HEAD
 #   contributing.sh push <sha>                push the checked SHA of the current work branch
 #   contributing.sh verify <pr-number> <head> check a PR before a merge
@@ -25,7 +26,7 @@ die() {
 }
 
 usage() {
-    sed -n '4,10p' "$0" >&2
+    sed -n '4,11p' "$0" >&2
     exit 2
 }
 
@@ -115,6 +116,14 @@ check_commits() (
         echo "$commit: project check passed"
     done
     rmdir "$tmp"
+)
+
+# A rebase can delete untracked and ignored files. Stop if Git shows a change or a file.
+cmd_clean() (
+    status=$(git status --porcelain=v1 --untracked-files=all --ignored) || die "cannot read the status of the worktree"
+    [ -z "$status" ] && exit 0
+    printf '%s\n' "$status" | head -n 5 >&2
+    die "the worktree has local changes, untracked files or ignored files. Do not rebase here. Use a separate clean worktree."
 )
 
 # Check the commits of base..HEAD before a push. Print the push command for the checked SHA.
@@ -327,6 +336,7 @@ case $command:$# in
     name:0) cmd=$(current_branch) || exit 1; check_name "$cmd" || die "$cmd does not have the format <type>/[<number>-]<one to five words>" ;;
     name:1) check_name "$1" || die "$1 does not have the format <type>/[<number>-]<one to five words>" ;;
     start:0) branch=$(current_branch) || exit 1; start_sha "$branch" ;;
+    clean:0) cmd_clean ;;
     rename:2) cmd_rename "$1" "$2" ;;
     check:1) cmd_check "$1" ;;
     push:1) is_sha "$1" || die "$1 is not a full SHA"; cmd_push "$1" ;;

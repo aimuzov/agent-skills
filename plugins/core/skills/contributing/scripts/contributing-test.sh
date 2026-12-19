@@ -159,6 +159,53 @@ record "check in a path with a space and an apostrophe prints the push command (
 check "the printed command runs" sh -c "$(sed -n 's/.*Push it with: //p' "$T/out")"
 check "the printed command pushes the checked commit" test "$(rsha feat/w)" = "$W"
 
+echo "== clean"
+# steps <autosquash|reword>: the SKILL.md steps before a push or a reword: clean, then the rebase.
+steps() {
+  op clean >/dev/null 2>&1 || return 1
+  if [ "$1" = autosquash ]; then set -- --autosquash; else set --; fi
+  GIT_SEQUENCE_EDITOR=: git rebase -q -i "$@" --no-autostash --no-update-refs "$B"
+}
+# envfix: the base has the rule .env and a tracked sample .env. The branch adds readme,
+# removes the sample and has a fixup! commit for readme. The worktree has a local .env.
+envfix() {
+  fixture; echo sample > .env; echo .env > .gitignore; git add -f .env .gitignore; c "base: env"; B=$(git rev-parse HEAD)
+  git switch -q -c feat/env; echo one > readme; git add readme; c "feat: readme"
+  git rm -q .env; c "feat: remove the sample"; echo two > readme; git commit -qam "fixup! feat: readme"
+  echo local > .env; H=$(git rev-parse HEAD); I=$(git write-tree)
+}
+# rsfix: the base has the file f and the rule f/. The branch adds readme and a fixup! commit.
+# The worktree removes f in the index and has an ignored directory f with two local files.
+rsfix() {
+  fixture; echo base > f; echo 'f/' > .gitignore; git add f .gitignore; c "base: f"; B=$(git rev-parse HEAD)
+  git switch -q -c feat/rs; echo one > readme; git add readme; c "feat: readme"; echo two > readme; git commit -qam "fixup! feat: readme"
+  git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra; git config rebase.autoStash true
+  H=$(git rev-parse HEAD); I=$(git write-tree)
+}
+for fix in envfix rsfix; do
+  for kind in autosquash reword; do
+    $fix
+    expect fail "$fix, $kind: clean stops" 'Use a separate clean worktree' clean
+    check "$fix, $kind: the steps stop before the rebase" eval "! steps $kind"
+    if [ $fix = envfix ]; then
+      check "$fix, $kind: .env keeps its content" test "$(cat .env)" = local
+    else
+      check "$fix, $kind: both local files keep their content" test "$(cat f/settings f/extra)" = "$(printf 'local\nextra')"
+    fi
+    check "$fix, $kind: the index is unchanged" test "$(git write-tree)" = "$I"
+    check "$fix, $kind: HEAD is unchanged" test "$(git rev-parse HEAD)" = "$H"
+    check "$fix, $kind: no stash" test -z "$(git stash list)"
+  done
+done
+envfix; git switch -q --detach; git worktree add -q ../clean feat/env; cd ../clean
+expect ok "a separate clean worktree: clean passes" '' clean
+check "a separate clean worktree: the autosquash passes" steps autosquash
+check "a separate clean worktree: no fixup! commits" test -z "$(git log --format=%s "$B..HEAD" | grep fixup)"
+cd ../a
+check "a separate clean worktree: the local .env keeps its content" test "$(cat .env)" = local
+fixture; git config core.worktree "$F/missing"
+expect fail "clean: Git cannot read the status" 'cannot read the status of the worktree' clean
+
 echo "== push"
 # wbranch: a signed work branch feat/w with one commit. Sets W.
 wbranch() { fixture; git switch -q -c feat/w; c "feat: one"; W=$(git rev-parse HEAD); }
