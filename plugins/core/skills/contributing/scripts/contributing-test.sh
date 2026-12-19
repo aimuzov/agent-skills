@@ -343,6 +343,41 @@ for rule in exclude gitignore; do
   check "local main unchanged (ignored file, $rule)" test "$(git rev-parse main)" = "$M"
   check "origin main unchanged (ignored file, $rule)" test "$(rsha main)" = "$O"
 done
+# autostash: main has the file f and the rule f/ in .gitignore. The main worktree removes f
+# and has an ignored directory f with two local files. Cases: dir (the PR adds f/settings),
+# readme (the PR changes only readme) and tracked (the main worktree also changes readme).
+astfix() {
+  fixture; echo base > f; echo 'f/' > .gitignore; echo one > readme; git add f .gitignore readme; c "base: files"; git push -q origin main
+  git switch -q -c feat/pr
+  if [ "$1" = dir ]; then git rm -q f; mkdir f; echo shipped > f/settings; git add -f f/settings; c "feat: dir"
+  else echo two > readme; git commit -qam "feat: readme"; fi
+  pub; mainwt
+  if [ "$1" = tracked ]; then echo local > ../mainwt/readme
+  else (cd ../mainwt; git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra); fi
+  M=$(git rev-parse main); O=$(rsha main); I=$(git -C ../mainwt write-tree)
+}
+for mode in autoStash mergeOptions both; do
+  for case in dir readme tracked; do
+    astfix "$case"
+    [ "$mode" = mergeOptions ] || git config merge.autoStash true
+    [ "$mode" = autoStash ] || git config branch.main.mergeOptions --autostash
+    if [ "$case" = readme ]; then
+      expect ok "$mode, $case: the fast-forward passes" 'PR 1 is merged' merge 1 "$HEADSHA"
+      check "$mode, $case: local main is head" test "$(git rev-parse main)" = "$HEADSHA"
+    else
+      expect fail "$mode, $case: merge stops" 'local main cannot fast-forward' merge 1 "$HEADSHA"
+      check "$mode, $case: the index is unchanged" test "$(git -C ../mainwt write-tree)" = "$I"
+      check "$mode, $case: local main unchanged" test "$(git rev-parse main)" = "$M"
+      check "$mode, $case: origin main unchanged" test "$(rsha main)" = "$O"
+    fi
+    if [ "$case" = tracked ]; then
+      check "$mode, $case: readme keeps the local change" test "$(cat ../mainwt/readme)" = local
+    else
+      check "$mode, $case: both local files keep their content" test "$(cat ../mainwt/f/settings ../mainwt/f/extra)" = "$(printf 'local\nextra')"
+    fi
+    check "$mode, $case: no stash" test -z "$(git stash list)"
+  done
+done
 prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
 expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
 check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"

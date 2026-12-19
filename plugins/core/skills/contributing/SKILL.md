@@ -428,9 +428,13 @@ For other refspecs, the script stops with "The script does not support this fetc
 If a setting is different, the command stops. Tell the owner.
 
 Local `main` must be an ancestor of the head.
-The command fast-forwards local `main` with `git merge --ff-only --no-squash --no-overwrite-ignore <head>^{commit}`.
-The option `--no-squash` overrides `branch.main.mergeOptions`.
-The option `--no-overwrite-ignore` keeps an ignored local file. If the head adds a file with the same name, the fast-forward fails and the command stops.
+
+The command fast-forwards local `main` with `git merge --ff-only --no-squash --no-autostash --no-overwrite-ignore <head>^{commit}`.
+The options override `branch.main.mergeOptions` and `merge.autoStash`.
+Use `--no-squash` to prevent a squash.
+Use `--no-autostash` to prevent Git from moving local changes into a stash.
+Use `--no-overwrite-ignore` to protect ignored files during the fast-forward.
+If the fast-forward needs to change a local file, it fails and the command stops.
 
 If local `main` is not the head after the fast-forward, the command stops before the push.
 If local `main` is already the head, for example after a rejected push, the command continues.

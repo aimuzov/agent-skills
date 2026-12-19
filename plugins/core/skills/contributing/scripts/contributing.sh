@@ -301,8 +301,9 @@ cmd_merge() (
     check_push_settings || exit 1
     main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
     git merge-base --is-ancestor "$main" "$head^{commit}" || die "local main $main is not an ancestor of $head"
-    # --no-squash overrides branch.main.mergeOptions. --no-overwrite-ignore keeps ignored local files.
-    git -C "$dir" merge --quiet --ff-only --no-squash --no-overwrite-ignore "$head^{commit}" || die "local main cannot fast-forward to $head"
+    # --no-squash and --no-autostash override branch.main.mergeOptions and merge.autoStash.
+    # --no-overwrite-ignore keeps ignored local files.
+    git -C "$dir" merge --quiet --ff-only --no-squash --no-autostash --no-overwrite-ignore "$head^{commit}" || die "local main cannot fast-forward to $head"
     main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
     [ "$main" = "$head" ] || die "local main is $main after the fast-forward, not $head. Stop. Tell the owner."
     push_commit "$head" refs/heads/main ||
