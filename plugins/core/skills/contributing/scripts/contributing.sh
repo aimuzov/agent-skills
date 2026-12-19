@@ -118,25 +118,29 @@ check_commits() (
     rmdir "$tmp"
 )
 
-# Print the status with all untracked and ignored files, and the warnings of Git.
-status_all() {
-    git "$@" status --porcelain=v1 --untracked-files=all --ignored 2>&1
-}
-
-# A revert or a rebase can replace or delete untracked and ignored files. Stop if Git shows a change or a file.
+# require_status <dir> <message> <status options>: stop with the message if git status in <dir> shows a line.
 # Git can return 0 and write a warning to stderr, for example for a directory that it cannot read.
 # core.ignoreCase=true can hide a local file next to a tracked file with another case. The second status shows it.
-cmd_clean() (
+require_status() (
+    dir=$1 message=$2
+    shift 2
     code=0
-    status=$(status_all && status_all -c core.ignoreCase=false) || code=$?
+    status=$(git -C "$dir" status --porcelain=v1 "$@" 2>&1 &&
+        git -C "$dir" -c core.ignoreCase=false status --porcelain=v1 "$@" 2>&1) || code=$?
     if [ "$code" -ne 0 ]; then
         printf '%s\n' "$status" | head -n 5 >&2
         die "cannot read the status of the worktree. git status failed with code $code."
     fi
     [ -z "$status" ] && exit 0
     printf '%s\n' "$status" | head -n 5 >&2
-    die "git status shows local changes, untracked files, ignored files or a warning. Do not revert or rebase here. Use a separate clean worktree."
+    die "$message"
 )
+
+# A revert or a rebase can replace or delete untracked and ignored files. Stop if Git shows a change or a file.
+cmd_clean() {
+    require_status . "git status shows local changes, untracked files, ignored files or a warning. Do not revert or rebase here. Use a separate clean worktree." \
+        --untracked-files=all --ignored
+}
 
 # Check the commits of base..HEAD before a push. Print the push command for the checked SHA.
 cmd_check() (
@@ -322,6 +326,9 @@ cmd_merge() (
     check_push_settings || exit 1
     main=$(git rev-parse --verify --quiet 'refs/heads/main^{commit}') || die "cannot read main"
     git merge-base --is-ancestor "$main" "$head^{commit}" || die "local main $main is not an ancestor of $head"
+    # A fast-forward can restore a tracked file that the main worktree deleted without staging.
+    # Untracked and ignored files are not part of this check. The options below and the checks of Git protect them.
+    require_status "$dir" "the main worktree $dir has changes to tracked files. Stop. Tell the owner." --untracked-files=no || exit 1
     # --no-squash and --no-autostash override branch.main.mergeOptions and merge.autoStash.
     # --no-overwrite-ignore keeps ignored local files.
     git -C "$dir" merge --quiet --ff-only --no-squash --no-autostash --no-overwrite-ignore "$head^{commit}" || die "local main cannot fast-forward to $head"

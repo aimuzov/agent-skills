@@ -464,6 +464,12 @@ If a setting is different, the command stops. Tell the owner.
 
 Local `main` must be an ancestor of the head.
 
+Before the fast-forward, the command stops if the `main` worktree has changes to tracked files.
+This includes staged changes and unstaged changes, for example a deleted file.
+The command runs `git status --porcelain=v1 --untracked-files=no` in the `main` worktree, as [Check the worktree](#check-the-worktree) describes.
+If Git fails or writes to stdout or stderr, the command stops and shows the first lines.
+Untracked files and ignored files do not stop the command.
+
 The command fast-forwards local `main` with `git merge --ff-only --no-squash --no-autostash --no-overwrite-ignore <head>^{commit}`.
 The options override `branch.main.mergeOptions` and `merge.autoStash`.
 Use `--no-squash` to prevent a squash.

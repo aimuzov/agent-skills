@@ -444,17 +444,21 @@ for rule in exclude gitignore; do
   check "local main unchanged (ignored file, $rule)" test "$(git rev-parse main)" = "$M"
   check "origin main unchanged (ignored file, $rule)" test "$(rsha main)" = "$O"
 done
-# autostash: main has the file f and the rule f/ in .gitignore. The main worktree removes f
-# and has an ignored directory f with two local files. Cases: dir (the PR adds f/settings),
-# readme (the PR changes only readme) and tracked (the main worktree also changes readme).
+# autostash: main has the file f and the rule f/ in .gitignore. Cases:
+# dir: the PR replaces f with f/settings. The main worktree removes f and has an ignored directory f with two local files.
+# readme: the PR changes only readme. The main worktree has an untracked file notes and an ignored file cache.
+# tracked: the PR changes readme. The main worktree also changes readme.
 astfix() {
   fixture; echo base > f; echo 'f/' > .gitignore; echo one > readme; git add f .gitignore readme; c "base: files"; git push -q origin main
   git switch -q -c feat/pr
   if [ "$1" = dir ]; then git rm -q f; mkdir f; echo shipped > f/settings; git add -f f/settings; c "feat: dir"
   else echo two > readme; git commit -qam "feat: readme"; fi
   pub; mainwt
-  if [ "$1" = tracked ]; then echo local > ../mainwt/readme
-  else (cd ../mainwt; git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra); fi
+  case $1 in
+    dir) (cd ../mainwt; git rm -q f; mkdir f; echo local > f/settings; echo extra > f/extra) ;;
+    readme) echo note > ../mainwt/notes; echo local > ../mainwt/cache; echo cache >> .git/info/exclude ;;
+    tracked) echo local > ../mainwt/readme ;;
+  esac
   M=$(git rev-parse main); O=$(rsha main); I=$(git -C ../mainwt write-tree)
 }
 for mode in autoStash mergeOptions both; do
@@ -465,20 +469,31 @@ for mode in autoStash mergeOptions both; do
     if [ "$case" = readme ]; then
       expect ok "$mode, $case: the fast-forward passes" 'PR 1 is merged' merge 1 "$HEADSHA"
       check "$mode, $case: local main is head" test "$(git rev-parse main)" = "$HEADSHA"
+      check "$mode, $case: the untracked and the ignored file keep their content" test "$(cat ../mainwt/notes ../mainwt/cache)" = "$(printf 'note\nlocal')"
     else
-      expect fail "$mode, $case: merge stops" 'local main cannot fast-forward' merge 1 "$HEADSHA"
+      expect fail "$mode, $case: merge stops" 'has changes to tracked files' merge 1 "$HEADSHA"
       check "$mode, $case: the index is unchanged" test "$(git -C ../mainwt write-tree)" = "$I"
       check "$mode, $case: local main unchanged" test "$(git rev-parse main)" = "$M"
       check "$mode, $case: origin main unchanged" test "$(rsha main)" = "$O"
     fi
-    if [ "$case" = tracked ]; then
-      check "$mode, $case: readme keeps the local change" test "$(cat ../mainwt/readme)" = local
-    else
-      check "$mode, $case: both local files keep their content" test "$(cat ../mainwt/f/settings ../mainwt/f/extra)" = "$(printf 'local\nextra')"
-    fi
+    case $case in
+      dir) check "$mode, $case: both local files keep their content" test "$(cat ../mainwt/f/settings ../mainwt/f/extra)" = "$(printf 'local\nextra')" ;;
+      tracked) check "$mode, $case: readme keeps the local change" test "$(cat ../mainwt/readme)" = local ;;
+    esac
     check "$mode, $case: no stash" test -z "$(git stash list)"
   done
 done
+# The PR changes the tracked file config. The main worktree deletes config without a change to the index.
+fixture; echo base > config; git add config; c "base: config"; git push -q origin main
+git switch -q -c feat/pr; echo new > config; git commit -qam "feat: config"; pub; mainwt
+rm ../mainwt/config; M=$(git rev-parse main); O=$(rsha main); I=$(git -C ../mainwt write-tree); ST=$(git -C ../mainwt status --porcelain)
+expect fail "an unstaged deletion in the main worktree: merge stops" 'has changes to tracked files' merge 1 "$HEADSHA"
+check "the deleted file stays absent" test ! -e ../mainwt/config
+check "the status is unchanged (deletion)" test "$(git -C ../mainwt status --porcelain)" = "$ST"
+check "the status shows the deletion" test "$ST" = ' D config'
+check "the index is unchanged (deletion)" test "$(git -C ../mainwt write-tree)" = "$I"
+check "local main unchanged (deletion)" test "$(git rev-parse main)" = "$M"
+check "origin main unchanged (deletion)" test "$(rsha main)" = "$O"
 prfix; mainwt; (cd ../mainwt; git merge -q --ff-only "$HEADSHA"; cu "local extra"); M=$(git rev-parse main); O=$(rsha main)
 expect fail "local main contains the head and an extra commit: merge stops" "local main $M is not an ancestor of $HEADSHA" merge 1 "$HEADSHA"
 check "origin main unchanged (head plus extra)" test "$(rsha main)" = "$O"
