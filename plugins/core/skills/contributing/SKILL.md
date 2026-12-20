@@ -106,6 +106,9 @@ Research can end without a commit.
   `gh api --paginate 'repos/{owner}/{repo}/labels' --jq '.[].name'`.
 - Use [the issue template](assets/issue.md). Keep all sections.
   If a section does not apply, write the reason.
+- Some prompts in the template start with an issue type, for example `Bug:`.
+  Use the general prompts and the prompts for your issue type.
+  Delete the prompts for the other types.
 - Do not state the result of a research issue in advance.
 - Only if you have evidence, mark the criterion as done.
 
